@@ -306,27 +306,62 @@ $SUDO chmod 700 "${STORAGE_DIR}/colab_profiles"
 echo "[4/5] Building and starting containers..."
 export APP_GIT_COMMIT="${APP_GIT_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo 'main')}"
 export APP_LAST_UPDATED="${APP_LAST_UPDATED:-$(git log -1 --format=%cI 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"
-# Start Gluetun BEFORE backend/workers when WireGuard config is present so the internal HTTP proxy (gluetun:8888) is ready
+
+# Skip starting local MongoDB container when .env points to an external MongoDB (e.g. MongoDB Atlas)
+CFG_MONGODB_URL="$(grep -E '^MONGODB_URL=' "${REPO_ROOT}/.env" 2>/dev/null | tail -n1 | cut -d'=' -f2- | tr -d '\r' || true)"
+USE_LOCAL_MONGO="1"
+if [ -n "${CFG_MONGODB_URL}" ]; then
+  case "${CFG_MONGODB_URL}" in
+    mongodb+srv://*) USE_LOCAL_MONGO="0" ;;
+    *@mongodb:*|*@mongodb/*|mongodb://mongodb:*|mongodb://mongodb/*) USE_LOCAL_MONGO="1" ;;
+    *) USE_LOCAL_MONGO="0" ;;
+  esac
+fi
+
+if [ "${USE_LOCAL_MONGO}" = "1" ]; then
+  $SUDO_ENV docker compose --profile local-mongo up -d mongodb
+else
+  echo "  External MongoDB detected — skipping local media_mongodb container to save RAM."
+  $SUDO docker compose --profile local-mongo stop mongodb >/dev/null 2>&1 || true
+  $SUDO docker compose --profile local-mongo rm -f mongodb >/dev/null 2>&1 || true
+fi
+
+# Start Gluetun BEFORE backend/workers when WireGuard config is already present so internal proxy is ready
 if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
   $SUDO_ENV docker compose up -d gluetun || true
   sleep 2
 fi
-# Start core stack first so backend can restore saved HTTPS DOMAIN from MongoDB when .env has none yet
-$SUDO_ENV docker compose up -d --build mongodb redis backend redis-worker go-streamer
-if [ -z "${DOMAIN}" ] || [ "${DOMAIN}" = ":80" ]; then
-  DB_DOMAIN="$($SUDO docker exec media_backend python -c "
+
+# Start core stack first so backend can auto-restore saved DOMAIN and WireGuard wg0.conf from MongoDB
+$SUDO_ENV docker compose up -d --build redis backend redis-worker go-streamer
+
+# Auto-restore saved HTTPS DOMAIN and encrypted WireGuard wg0.conf from MongoDB on fresh servers
+if [ -z "${DOMAIN}" ] || [ "${DOMAIN}" = ":80" ] || [ ! -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ]; then
+  RESTORE_OUT="$($SUDO docker exec media_backend python -c "
 import asyncio
 from backend.database import init_db, get_repository, close_db
-from backend.auth import sync_site_domain_with_db
+from backend.auth import sync_jwt_secret_with_db, sync_site_domain_with_db
+from backend.config import settings
+from backend.routes.discover_routes.wireguard import restore_wireguard_config_from_db
 async def _main():
     await init_db()
-    d = await sync_site_domain_with_db(get_repository())
+    repo = get_repository()
+    await sync_jwt_secret_with_db(repo, settings)
+    d = await sync_site_domain_with_db(repo)
+    wg = await restore_wireguard_config_from_db(repo, settings)
     await close_db()
     if d:
-        print(d)
+        print('DOMAIN=' + d)
+    if wg:
+        print('WG_RESTORED=1')
 asyncio.run(_main())
-" 2>/dev/null | tail -n1 | tr -d '\r' || true)"
-  if [ -n "${DB_DOMAIN}" ] && [ "${DB_DOMAIN}" != ":80" ]; then
+" 2>/dev/null | tr -d '\r' || true)"
+  DB_DOMAIN="$(printf '%s\n' "${RESTORE_OUT}" | grep '^DOMAIN=' | tail -n1 | cut -d'=' -f2- || true)"
+  WG_RESTORED="$(printf '%s\n' "${RESTORE_OUT}" | grep '^WG_RESTORED=1$' || true)"
+  if [ -n "${WG_RESTORED}" ]; then
+    echo "  Restored WireGuard wg0.conf from MongoDB backup."
+  fi
+  if [ -n "${DB_DOMAIN}" ] && [ "${DB_DOMAIN}" != ":80" ] && { [ -z "${DOMAIN}" ] || [ "${DOMAIN}" = ":80" ]; }; then
     echo "  Restored saved HTTPS domain from MongoDB: ${DB_DOMAIN}"
     DOMAIN="${DB_DOMAIN}"
     python3 - "${REPO_ROOT}/.env" "${DB_DOMAIN}" <<'PY'
@@ -365,7 +400,9 @@ fi
 # Remove legacy standalone containers unless optional/legacy profile is explicitly active
 $SUDO docker compose rm -sf stremio media-worker >/dev/null 2>&1 || true
 if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
-  # Ensure qbittorrent & vpn-stats re-attach to gluetun's network namespace whenever gluetun is updated
+  # Ensure gluetun is running (including when wg0.conf was just restored from MongoDB), then attach qbittorrent & vpn-stats
+  $SUDO_ENV docker compose up -d gluetun >/dev/null 2>&1 || true
+  sleep 2
   $SUDO docker compose up -d --force-recreate qbittorrent vpn-stats >/dev/null 2>&1 || true
 else
   $SUDO docker compose stop qbittorrent vpn-stats gluetun >/dev/null 2>&1 || true
@@ -378,7 +415,7 @@ else
 fi
 
 # 5. Print URL and quick instructions
-HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')"
+HOST_IP="$(curl -fsS --max-time 2 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')"
 echo ""
 echo "[5/5] Lumio is running!"
 if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then

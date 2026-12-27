@@ -24,6 +24,7 @@ try:
     from backend.routes.media import _resolve_local_media_path
     from backend.subtitle_queue import (
         delete_subtitle_track,
+        ensure_subtitle_track_on_disk,
         get_cu_usage_summary,
         get_subtitle_track_by_id,
         list_tracks_for_source,
@@ -48,6 +49,7 @@ except ImportError:  # pragma: no cover
     from routes.media import _resolve_local_media_path  # type: ignore
     from subtitle_queue import (  # type: ignore
         delete_subtitle_track,
+        ensure_subtitle_track_on_disk,
         get_cu_usage_summary,
         get_subtitle_track_by_id,
         list_tracks_for_source,
@@ -106,16 +108,7 @@ class GenerateSubtitleRequest(BaseModel):
 
 
 def _track_files_exist(track: Dict[str, Any]) -> bool:
-    for key in ("vtt_path", "srt_path"):
-        raw = str(track.get(key) or "").strip()
-        if raw:
-            p = Path(raw)
-            try:
-                if p.is_file() and p.stat().st_size > 0:
-                    return True
-            except OSError:
-                pass
-    return False
+    return ensure_subtitle_track_on_disk(track)
 
 
 # ====================================================================
@@ -505,7 +498,7 @@ def _attach_signed_track_urls(track: Dict[str, Any], username: str) -> Dict[str,
     tid = str(track["track_id"])
     sig = create_signed_media_params(tid, username, scope="media", ttl_seconds=7200)
     qs = f"u={quote(sig['u'], safe='')}&exp={sig['exp']}&sig={sig['sig']}"
-    copy = {k: v for k, v in track.items() if k not in ("srt_path", "vtt_path")}
+    copy = {k: v for k, v in track.items() if k not in ("srt_path", "vtt_path", "srt_content", "vtt_content")}
     copy["vtt_url"] = f"/api/subtitles/{quote(tid, safe='')}/content?format=vtt&{qs}"
     copy["srt_url"] = f"/api/subtitles/{quote(tid, safe='')}/content?format=srt&{qs}"
     copy["json_url"] = f"/api/subtitles/{quote(tid, safe='')}/content?format=json&{qs}"
@@ -617,6 +610,7 @@ async def get_subtitle_track_content(
     if not _is_admin(current_user, request) and (not track_owner or track_owner != current_user["username"]):
         raise HTTPException(status_code=404, detail="Subtitle track not found.")
 
+    ensure_subtitle_track_on_disk(track)
     fmt = (format or "vtt").strip().lower()
     vtt_p = Path(track.get("vtt_path") or "")
     srt_p = Path(track.get("srt_path") or "")

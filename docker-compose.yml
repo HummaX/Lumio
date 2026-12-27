@@ -8,6 +8,7 @@ services:
   mongodb:
     image: mongo:7.0
     container_name: media_mongodb
+    profiles: ["local-mongo"]
     restart: unless-stopped
     logging: *default_logging
     mem_limit: ${MONGO_MEM_LIMIT:-4g}
@@ -159,8 +160,6 @@ services:
       - ./backend:/app/backend:ro
       - ./frontend:/frontend:ro
     depends_on:
-      mongodb:
-        condition: service_healthy
       redis:
         condition: service_healthy
     networks:
@@ -183,8 +182,6 @@ services:
       - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
       - ./backend:/app/backend:ro
     depends_on:
-      mongodb:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:

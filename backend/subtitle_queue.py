@@ -288,7 +288,7 @@ async def get_subtitled_source_ids(
             q: Dict[str, Any] = {"source_type": {"$in": clean_types}}
             if not is_admin and owner_username:
                 q["owner_username"] = owner_username
-            cursor = col.find(q, {"_id": 0, "source_id": 1, "vtt_path": 1, "srt_path": 1})
+            cursor = col.find(q, {"_id": 0, "source_id": 1, "vtt_path": 1, "srt_path": 1, "vtt_content": 1, "srt_content": 1})
             docs = [dict(d) for d in await cursor.to_list(length=5000)]
         except Exception:
             docs = []
@@ -307,6 +307,9 @@ async def get_subtitled_source_ids(
     for d in docs:
         sid = str(d.get("source_id") or "").strip()
         if not sid or sid in result:
+            continue
+        if str(d.get("vtt_content") or "").strip() or str(d.get("srt_content") or "").strip():
+            result.add(sid)
             continue
         for key in ("vtt_path", "srt_path"):
             raw = str(d.get(key) or "").strip()
@@ -474,8 +477,117 @@ async def migrate_tracks_source_type(repo: Any, source_id: str, from_type: str, 
     return updated
 
 
+_MAX_DB_SUBTITLE_BYTES = 2 * 1024 * 1024  # 2 MB safety cap per track in MongoDB
+
+
+def ensure_subtitle_track_on_disk(track: Dict[str, Any]) -> bool:
+    """Verify subtitle file exists on disk, auto-rehydrating from MongoDB vtt_content/srt_content on a new server."""
+    if not isinstance(track, dict):
+        return False
+    has_existing = False
+    for key in ("vtt_path", "srt_path"):
+        raw = str(track.get(key) or "").strip()
+        if raw:
+            try:
+                p = Path(raw)
+                if p.is_file() and p.stat().st_size > 0:
+                    has_existing = True
+            except OSError:
+                pass
+    if has_existing:
+        return True
+
+    rehydrated = False
+    for content_key, path_key, suffix in (
+        ("vtt_content", "vtt_path", ".vtt"),
+        ("srt_content", "srt_path", ".srt"),
+    ):
+        text = str(track.get(content_key) or "")
+        if not text.strip():
+            continue
+        raw_path = str(track.get(path_key) or "").strip()
+        if not raw_path:
+            st = str(track.get("source_type") or "local").strip().lower()
+            if st not in ("drive", "vault", "local"):
+                st = "local"
+            tid = str(track.get("track_id") or "track").strip()
+            raw_path = str(Path(settings.storage_dir) / "subtitles" / st / f"{tid}{suffix}")
+            track[path_key] = raw_path
+        try:
+            dest = Path(raw_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(text, encoding="utf-8")
+            rehydrated = True
+        except OSError as exc:
+            logger.debug("Could not rehydrate %s to %s: %s", content_key, raw_path, exc)
+    return rehydrated
+
+
+def _attach_db_subtitle_content(track_doc: Dict[str, Any]) -> Dict[str, Any]:
+    """Attach .vtt/.srt text content onto track_doc before saving to MongoDB so subtitles survive server migrations."""
+    doc = dict(track_doc)
+    for content_key, path_key in (("vtt_content", "vtt_path"), ("srt_content", "srt_path")):
+        if doc.get(content_key):
+            continue
+        raw_path = str(doc.get(path_key) or "").strip()
+        if not raw_path:
+            continue
+        try:
+            p = Path(raw_path)
+            if p.is_file() and 0 < p.stat().st_size <= _MAX_DB_SUBTITLE_BYTES:
+                doc[content_key] = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+    return doc
+
+
+async def backup_vault_subtitle_to_drive(repo: Any, track_doc: Dict[str, Any]) -> Optional[str]:
+    """Best-effort backup of a Vault subtitle (.vtt) into the user's Google Drive 'SubtitleVault' folder."""
+    if str(track_doc.get("source_type") or "").strip().lower() != "vault":
+        return None
+    if track_doc.get("drive_vtt_file_id"):
+        return str(track_doc["drive_vtt_file_id"])
+    owner_u = str(track_doc.get("owner_username") or "").strip()
+    if not owner_u or not ensure_subtitle_track_on_disk(track_doc):
+        return None
+    vtt_p = Path(str(track_doc.get("vtt_path") or ""))
+    if not vtt_p.is_file():
+        return None
+    provider = None
+    try:
+        try:
+            from backend.transfer_jobs import build_cloud_provider
+        except ImportError:
+            from transfer_jobs import build_cloud_provider  # type: ignore
+        provider = await build_cloud_provider(settings, owner_u, repo=repo)
+        if provider is None or not hasattr(provider, "find_or_create_folder") or not hasattr(provider, "upload_file"):
+            return None
+        folder_id = await provider.find_or_create_folder("SubtitleVault")
+        base_stem = Path(str(track_doc.get("title") or track_doc.get("source_id") or track_doc.get("track_id"))).stem
+        sub_name = f"{base_stem}.{track_doc.get('language') or 'en'}.vtt"
+        res = await provider.upload_file(vtt_p, filename=sub_name, folder_id=folder_id, mime_type="text/vtt")
+        fid = str((res or {}).get("id") or "").strip()
+        if fid:
+            updated = dict(track_doc)
+            updated["drive_vtt_file_id"] = fid
+            updated["drive_folder"] = "SubtitleVault"
+            await upsert_subtitle_track(repo, updated)
+            logger.info("Backed up Vault subtitle '%s' to Google Drive SubtitleVault (%s)", sub_name, fid)
+            return fid
+    except Exception as exc:
+        logger.debug("SubtitleVault Drive backup skipped for %s: %s", track_doc.get("track_id"), exc)
+    finally:
+        if provider is not None and hasattr(provider, "close"):
+            try:
+                await provider.close()
+            except Exception:
+                pass
+    return None
+
+
 async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
     """Atomically replace any existing track for the same (source, language, task, owner) and persist."""
+    track_doc = _attach_db_subtitle_content(track_doc)
     col = getattr(repo, "subtitle_tracks_col", None) if repo is not None else None
     if col is not None:
         try:
@@ -1581,6 +1693,8 @@ class SubtitleQueueManager:
                         }
 
                         await upsert_subtitle_track(repo, track_doc)
+                        if str(track_doc.get("source_type") or "").lower() == "vault":
+                            asyncio.create_task(backup_vault_subtitle_to_drive(repo, dict(track_doc)))
 
                         job["status"] = "LOCAL_READY"
                         job["gpu_tier"] = actual_gpu

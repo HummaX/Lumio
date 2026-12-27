@@ -157,6 +157,13 @@ def create_app(
             except Exception as e:
                 logger.warning(f"Site domain DB sync notice: {e}")
 
+            try:
+                from backend.routes.discover_routes.wireguard import restore_wireguard_config_from_db
+
+                await restore_wireguard_config_from_db(app.state.repository, app_settings)
+            except Exception as e:
+                logger.warning(f"WireGuard DB restore notice: {e}")
+
             device_session_store.attach_repository(app.state.repository)
             refresh_token_store.attach_repository(app.state.repository)
 

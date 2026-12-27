@@ -361,9 +361,20 @@ async def run_upload_drive_job(
         def _on_status(stage_text: str) -> None:
             entry.update(_idle_progress(stage=stage_text))
 
+        resolved_folder_id = payload.get("folder_id")
+        auto_folder_name = str(payload.get("auto_folder_name") or "").strip()
+        if not auto_folder_name and bool(payload.get("is_hidden")) and not resolved_folder_id:
+            auto_folder_name = "Vault"
+        if not resolved_folder_id and auto_folder_name and hasattr(provider, "find_or_create_folder"):
+            try:
+                entry.update(_idle_progress(stage=f"Preparing Drive folder '{auto_folder_name}'..."))
+                resolved_folder_id = await provider.find_or_create_folder(auto_folder_name)
+            except Exception as fld_exc:
+                logger.warning("Could not resolve Drive folder '%s': %s", auto_folder_name, fld_exc)
+
         kwargs: Dict[str, Any] = {
             "filename": payload["upload_name"],
-            "folder_id": payload.get("folder_id"),
+            "folder_id": resolved_folder_id,
             "progress_cb": _on_progress,
         }
         if "status_cb" in inspect.signature(provider.upload_file).parameters:
@@ -385,6 +396,47 @@ async def run_upload_drive_job(
             except OSError:
                 pass
         await repo.update_video(video_id, updates)
+
+        # If this is a Vault video, also back up any saved subtitle .vtt files into Drive's 'SubtitleVault' folder
+        if bool(payload.get("is_hidden")) and hasattr(provider, "find_or_create_folder"):
+            try:
+                try:
+                    from backend.subtitle_queue import ensure_subtitle_track_on_disk, list_tracks_for_source, upsert_subtitle_track
+                except ImportError:
+                    from subtitle_queue import ensure_subtitle_track_on_disk, list_tracks_for_source, upsert_subtitle_track  # type: ignore
+                vault_tracks = await list_tracks_for_source(
+                    repo,
+                    source_type="vault",
+                    source_id=str(video_id),
+                    owner_username=username,
+                    is_admin=True,
+                )
+                if vault_tracks:
+                    sub_folder_id = await provider.find_or_create_folder("SubtitleVault")
+                    base_stem = Path(payload.get("upload_name") or payload.get("title") or video_id).stem
+                    for tr in vault_tracks:
+                        if tr.get("drive_vtt_file_id"):
+                            continue
+                        if not ensure_subtitle_track_on_disk(tr):
+                            continue
+                        vtt_p = Path(str(tr.get("vtt_path") or ""))
+                        if not vtt_p.is_file():
+                            continue
+                        sub_name = f"{base_stem}.{tr.get('language') or 'en'}.vtt"
+                        up_sub = await provider.upload_file(
+                            vtt_p,
+                            filename=sub_name,
+                            folder_id=sub_folder_id,
+                            mime_type="text/vtt",
+                        )
+                        sub_fid = str((up_sub or {}).get("id") or "").strip()
+                        if sub_fid:
+                            updated_tr = dict(tr)
+                            updated_tr["drive_vtt_file_id"] = sub_fid
+                            updated_tr["drive_folder"] = "SubtitleVault"
+                            await upsert_subtitle_track(repo, updated_tr)
+            except Exception as sub_up_exc:
+                logger.debug("Vault subtitle Drive backup skipped for %s: %s", video_id, sub_up_exc)
         entry.update(
             _idle_progress(
                 status="LOCAL_READY",

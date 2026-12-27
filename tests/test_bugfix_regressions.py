@@ -1774,6 +1774,186 @@ class BugfixRegressionTests(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_vault_drive_upload_folders_into_vault_and_subtitlevault(self):
+        from backend.redis_queue import TransferJobBroker
+        from backend.subtitle_queue import upsert_subtitle_track
+        from backend.transfer_jobs import run_upload_drive_job
+
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        vid_file = videos_dir / "vault-clip-1.mp4"
+        vid_file.write_bytes(b"VAULT_VIDEO_PAYLOAD")
+
+        sub_dir = self.storage / "subtitles" / "vault"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        vtt_file = sub_dir / "tr_vault_1.vtt"
+        vtt_file.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nSecret line\n", encoding="utf-8")
+
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "vault-clip-1",
+                    "title": "Secret Clip.mp4",
+                    "source": "LOCAL",
+                    "status": "LOCAL_READY",
+                    "local_path": str(vid_file),
+                    "is_hidden": True,
+                    "owner_username": "admin",
+                }
+            )
+        )
+        asyncio.run(
+            upsert_subtitle_track(
+                self.repo,
+                {
+                    "track_id": "tr_vault_1",
+                    "source_type": "vault",
+                    "source_id": "vault-clip-1",
+                    "owner_username": "admin",
+                    "title": "Secret Clip.mp4",
+                    "language": "en",
+                    "task": "transcribe",
+                    "label": "English",
+                    "vtt_path": str(vtt_file),
+                    "srt_path": "",
+                    "created_at": "2026-12-27T00:00:00Z",
+                },
+            )
+        )
+
+        created_folders: list[str] = []
+        uploaded_calls: list[tuple[str, str]] = []
+
+        class _FakeDriveProvider:
+            async def find_or_create_folder(self, name: str, parent_id=None) -> str:
+                created_folders.append(name)
+                return f"folder-id-{name}"
+
+            async def upload_file(self, src_path, filename=None, folder_id=None, **kwargs):
+                uploaded_calls.append((str(filename), str(folder_id)))
+                return {"id": f"file-id-{len(uploaded_calls)}"}
+
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        broker = TransferJobBroker(redis_url="", transfers_mirror={})
+        payload = {
+            "video_id": "vault-clip-1",
+            "transfer_id": "gdrive-up-vault-clip-1",
+            "owner_username": "admin",
+            "is_hidden": True,
+            "local_path": str(vid_file),
+            "file_size_bytes": vid_file.stat().st_size,
+            "upload_name": "Secret Clip.mp4",
+            "folder_id": None,
+            "auto_folder_name": "Vault",
+            "delete_local": False,
+            "title": "Secret Clip.mp4",
+        }
+        asyncio.run(run_upload_drive_job(self.repo, cfg, broker, payload, provider_override=_FakeDriveProvider()))
+
+        self.assertEqual(created_folders, ["Vault", "SubtitleVault"])
+        self.assertEqual(uploaded_calls[0], ("Secret Clip.mp4", "folder-id-Vault"))
+        self.assertEqual(uploaded_calls[1], ("Secret Clip.en.vtt", "folder-id-SubtitleVault"))
+
+    def test_subtitles_persist_in_db_and_rehydrate_onto_new_server_disk(self):
+        from backend.subtitle_queue import get_subtitled_source_ids, upsert_subtitle_track
+
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        sub_dir = self.storage / "subtitles" / "vault"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        vtt_file = sub_dir / "tr_persist_1.vtt"
+        vtt_text = "WEBVTT\n\n00:00:02.000 --> 00:00:05.000\nSurvives server migration\n"
+        vtt_file.write_text(vtt_text, encoding="utf-8")
+
+        asyncio.run(
+            upsert_subtitle_track(
+                self.repo,
+                {
+                    "track_id": "tr_persist_1",
+                    "source_type": "vault",
+                    "source_id": "vid-survive-1",
+                    "owner_username": "admin",
+                    "title": "Survive.mp4",
+                    "language": "en",
+                    "task": "transcribe",
+                    "label": "English",
+                    "vtt_path": str(vtt_file),
+                    "srt_path": "",
+                    "created_at": "2026-12-27T00:00:00Z",
+                },
+            )
+        )
+
+        # Simulate moving to a new server where local disk subtitle file is gone
+        vtt_file.unlink()
+        self.assertFalse(vtt_file.exists())
+
+        # Still counted as subtitled via MongoDB vtt_content
+        sids = asyncio.run(get_subtitled_source_ids(self.repo, source_types=["vault"], is_admin=True))
+        self.assertIn("vid-survive-1", sids)
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            listed = client.get("/api/subtitles/vault/vid-survive-1").json()
+            self.assertEqual(len(listed["tracks"]), 1)
+            self.assertNotIn("vtt_content", listed["tracks"][0])
+            self.assertTrue(vtt_file.is_file(), "VTT file should be auto-rehydrated onto disk")
+
+            vtt_resp = client.get(listed["tracks"][0]["vtt_url"])
+            self.assertEqual(vtt_resp.status_code, 200)
+            self.assertIn("Survives server migration", vtt_resp.text)
+
+    def test_wireguard_config_encrypted_in_db_and_restored_on_new_server(self):
+        from backend.routes.discover_routes.wireguard import (
+            WIREGUARD_BACKUP_SETTING_KEY,
+            restore_wireguard_config_from_db,
+        )
+
+        wg_dir_1 = self.root / "wg_vps1"
+        wg_dir_2 = self.root / "wg_vps2"
+        secret_key = "wireguard-test-jwt-secret-key-at-least-32-chars"
+        cfg1 = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            GLUETUN_WIREGUARD_DIR=str(wg_dir_1),
+            JWT_SECRET_KEY=secret_key,
+            DISABLE_AUTH=True,
+        )
+        cfg2 = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.root / "storage_vps2"),
+            GLUETUN_WIREGUARD_DIR=str(wg_dir_2),
+            JWT_SECRET_KEY=secret_key,
+            DISABLE_AUTH=True,
+        )
+        sample_wg = (
+            "[Interface]\n"
+            "PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n"
+            "Address = 10.64.0.2/32\n"
+            "[Peer]\n"
+            "PublicKey = BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n"
+            "Endpoint = 198.51.100.20:51820\n"
+            "AllowedIPs = 0.0.0.0/0\n"
+        )
+        app = create_app(settings=cfg1, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            with patch("backend.routes.discover_routes.wireguard._reload_gluetun_vpn", new=AsyncMock(return_value=True)):
+                up = client.post(
+                    "/api/vpn/wireguard",
+                    files={"file": ("proton-nl.conf", sample_wg.encode("utf-8"), "text/plain")},
+                )
+            self.assertEqual(up.status_code, 200, up.text)
+
+        backup_doc = asyncio.run(self.repo.get_setting(WIREGUARD_BACKUP_SETTING_KEY))
+        self.assertIsNotNone(backup_doc)
+        self.assertNotIn("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", str(backup_doc["encrypted_conf"]))
+
+        # Restore onto brand-new VPS wireguard directory
+        restored = asyncio.run(restore_wireguard_config_from_db(self.repo, cfg2))
+        self.assertTrue(restored)
+        restored_conf = (wg_dir_2 / "wg0.conf").read_text(encoding="utf-8")
+        self.assertIn("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", restored_conf)
+        self.assertIn("198.51.100.20:51820", restored_conf)
+
 
 if __name__ == "__main__":
     unittest.main()

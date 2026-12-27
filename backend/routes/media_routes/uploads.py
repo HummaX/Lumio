@@ -233,8 +233,10 @@ async def upload_local_video_to_drive(
 
     req_folder = payload.folder_id if payload else None
     delete_local = bool(payload.delete_local) if payload else False
+    is_vault_video = bool(video.get("is_hidden", False))
     target_folder = dc_mod.extract_drive_id(req_folder) if req_folder and str(req_folder).strip().lower() != "root" else None
-    if not target_folder and not req_acct and not (req_folder and str(req_folder).strip().lower() == "root"):
+    auto_folder_name = "Vault" if (is_vault_video and not req_folder) else ""
+    if not target_folder and not auto_folder_name and not req_acct and not (req_folder and str(req_folder).strip().lower() == "root"):
         target_folder = (cfg.get("folder_id") or "").strip() or None
         if not target_folder:
             folders = cfg.get("drive_folders") or []
@@ -298,6 +300,7 @@ async def upload_local_video_to_drive(
         "file_size_bytes": file_size,
         "upload_name": upload_name,
         "folder_id": target_folder,
+        "auto_folder_name": auto_folder_name,
         "delete_local": delete_local,
         "title": raw_title,
     }

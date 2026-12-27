@@ -544,6 +544,95 @@ class GoogleDriveProvider:
 
         return total_size
 
+    async def find_or_create_folder(
+        self,
+        folder_name: str,
+        parent_id: Optional[str] = None,
+    ) -> str:
+        """Find an existing non-trashed Drive folder by name (under optional parent) or create it."""
+        clean_name = str(folder_name or "").strip()
+        if not clean_name:
+            raise ValueError("Folder name must not be empty.")
+        clean_parent = str(parent_id or "").strip()
+        if clean_parent.lower() == "root":
+            clean_parent = ""
+
+        cache_attr = "_named_folder_cache"
+        cache = getattr(self, cache_attr, None)
+        if not isinstance(cache, dict):
+            cache = {}
+            setattr(self, cache_attr, cache)
+        cache_key = f"{clean_parent or 'root'}:{clean_name.lower()}"
+        if cache.get(cache_key):
+            return str(cache[cache_key])
+
+        token = await self._ensure_access_token()
+        if not token:
+            raise PermissionError("Google Drive folder creation requires Google Sign-In or Gmail OAuth.")
+
+        escaped = clean_name.replace("\\", "\\\\").replace("'", "\\'")
+        q_parts = [
+            f"name = '{escaped}'",
+            "mimeType = 'application/vnd.google-apps.folder'",
+            "trashed = false",
+        ]
+        if clean_parent:
+            q_parts.append(f"'{clean_parent}' in parents")
+        else:
+            q_parts.append("'root' in parents")
+        query = " and ".join(q_parts)
+
+        client = await self._get_client()
+        list_url = f"{self.DRIVE_API_BASE}/files"
+        params = {
+            "q": query,
+            "fields": "files(id,name)",
+            "pageSize": "5",
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        }
+        headers = {"Authorization": f"Bearer {token}"}
+        resp = await client.get(list_url, headers=headers, params=params)
+        if resp.status_code == 401:
+            token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+            headers = {"Authorization": f"Bearer {token}"}
+            resp = await client.get(list_url, headers=headers, params=params)
+        if resp.status_code == 200:
+            files = (resp.json() or {}).get("files") or []
+            if files and files[0].get("id"):
+                fid = str(files[0]["id"])
+                cache[cache_key] = fid
+                return fid
+
+        body: Dict[str, Any] = {
+            "name": clean_name,
+            "mimeType": "application/vnd.google-apps.folder",
+        }
+        if clean_parent:
+            body["parents"] = [clean_parent]
+        create_resp = await client.post(
+            f"{self.DRIVE_API_BASE}/files?supportsAllDrives=true&fields=id,name",
+            headers={**headers, "Content-Type": "application/json; charset=UTF-8"},
+            json=body,
+        )
+        if create_resp.status_code == 401:
+            token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+            create_resp = await client.post(
+                f"{self.DRIVE_API_BASE}/files?supportsAllDrives=true&fields=id,name",
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"},
+                json=body,
+            )
+        if create_resp.status_code >= 400:
+            raise RuntimeError(
+                f"Failed to create Google Drive folder '{clean_name}' ({create_resp.status_code}): "
+                f"{_extract_drive_error_message(create_resp.text or '')}"
+            )
+        fid = str((create_resp.json() or {}).get("id") or "").strip()
+        if not fid:
+            raise RuntimeError(f"Google Drive did not return an ID for folder '{clean_name}'.")
+        cache[cache_key] = fid
+        return fid
+
     async def upload_file(
         self,
         src_path: Path,

@@ -102,10 +102,16 @@ def _decrypt_blob(token: str) -> bytes:
     """Decrypt profile archive bytes stored in MongoDB."""
     key = _derive_key_bytes()
     if token.startswith("fernet:"):
-        from cryptography.fernet import Fernet  # type: ignore
+        from cryptography.fernet import Fernet, InvalidToken  # type: ignore
 
         f = Fernet(base64.urlsafe_b64encode(key))
-        return f.decrypt(token[len("fernet:") :].encode("ascii"))
+        try:
+            return f.decrypt(token[len("fernet:") :].encode("ascii"))
+        except InvalidToken as exc:
+            raise RuntimeError(
+                "Saved Google AI account credentials could not be decrypted after a server key change. "
+                "Please reconnect your Google AI account in Admin Console -> AI Compute."
+            ) from exc
     if token.startswith("s256:"):
         blob = base64.b64decode(token[len("s256:") :].encode("ascii"))
         if len(blob) < 48:
@@ -113,7 +119,10 @@ def _decrypt_blob(token: str) -> bytes:
         nonce, tag, ciphertext = blob[:16], blob[16:48], blob[48:]
         expected = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
         if not hmac.compare_digest(tag, expected):
-            raise ValueError("Encrypted profile integrity check failed.")
+            raise RuntimeError(
+                "Saved Google AI account credentials could not be decrypted after a server key change. "
+                "Please reconnect your Google AI account in Admin Console -> AI Compute."
+            )
         out = bytearray(len(ciphertext))
         counter = 0
         pos = 0
@@ -915,9 +924,16 @@ async def get_active_colab_env(repo: Any) -> Dict[str, Any]:
                 ordered.append(a)
 
     hydrated_candidates: List[Dict[str, Any]] = []
+    hydrate_errors: List[str] = []
     for acct in ordered:
         aid = str(acct["account_id"])
-        pdir = await hydrate_account_profile(repo, aid)
+        try:
+            pdir = await hydrate_account_profile(repo, aid)
+        except Exception as exc:
+            err_text = str(exc).strip() or type(exc).__name__
+            logger.warning("Skipping Colab AI account %s during hydration: %s", aid, err_text)
+            hydrate_errors.append(err_text)
+            continue
         env, cfg_path = build_isolated_colab_env(pdir)
         hydrated_candidates.append(
             {
@@ -931,6 +947,10 @@ async def get_active_colab_env(repo: Any) -> Dict[str, Any]:
                 "cached_compute_units": acct.get("cached_compute_units"),
             }
         )
+
+    if not hydrated_candidates:
+        detail = hydrate_errors[0] if hydrate_errors else "No usable Google AI account found."
+        raise RuntimeError(detail)
 
     first = hydrated_candidates[0]
     return {

@@ -588,7 +588,7 @@ async def generate_subtitles_job(
             engine=payload.engine,
         )
         return {"status": "queued", "already_exists": False, "job": job}
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

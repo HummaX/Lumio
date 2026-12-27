@@ -1962,6 +1962,57 @@ class BugfixRegressionTests(unittest.TestCase):
         self.assertIsNotNone(synced_doc)
         self.assertTrue(str(synced_doc.get("encrypted_conf") or "").startswith(("fernet:", "s256:")))
 
+    def test_subtitle_generate_with_undecryptable_colab_profile_returns_400_not_500(self):
+        from backend.colab_ai_accounts import _PROFILE_SETTING_PREFIX, _STATE_SETTING_KEY
+
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        vid_file = videos_dir / "vid-sub-err.mp4"
+        vid_file.write_bytes(b"FAKE_MP4")
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "vid-sub-err",
+                    "title": "Sample.mp4",
+                    "source": "LOCAL",
+                    "status": "LOCAL_READY",
+                    "local_path": str(vid_file),
+                    "owner_username": "admin",
+                }
+            )
+        )
+        # Seed a Colab AI account whose encrypted blob was created with an old/different JWT key
+        asyncio.run(
+            self.repo.save_setting(
+                _STATE_SETTING_KEY,
+                {
+                    "active_account_id": "ai_stale_key",
+                    "accounts": [
+                        {
+                            "account_id": "ai_stale_key",
+                            "email": "stale@example.com",
+                        }
+                    ],
+                },
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                f"{_PROFILE_SETTING_PREFIX}ai_stale_key",
+                {"blob": "fernet:gAAAAAB_invalid_token_from_old_server_key"},
+            )
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch("backend.colab_ai_accounts.get_colab_profiles_root", return_value=self.storage / "colab_profiles"):
+            with TestClient(app) as client:
+                res = client.post(
+                    "/api/subtitles/generate",
+                    json={"source_type": "local", "source_id": "vid-sub-err", "title": "Sample.mp4"},
+                )
+                self.assertEqual(res.status_code, 400, res.text)
+                self.assertIn("reconnect", res.json()["detail"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

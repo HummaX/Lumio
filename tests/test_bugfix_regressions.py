@@ -1954,6 +1954,14 @@ class BugfixRegressionTests(unittest.TestCase):
         self.assertIn("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", restored_conf)
         self.assertIn("198.51.100.20:51820", restored_conf)
 
+        # Existing disk wg0.conf on a server whose DB doesn't have a backup yet auto-syncs into DB
+        repo_fresh = InMemoryMediaRepository()
+        backed = asyncio.run(restore_wireguard_config_from_db(repo_fresh, cfg2))
+        self.assertFalse(backed)
+        synced_doc = asyncio.run(repo_fresh.get_setting(WIREGUARD_BACKUP_SETTING_KEY))
+        self.assertIsNotNone(synced_doc)
+        self.assertTrue(str(synced_doc.get("encrypted_conf") or "").startswith(("fernet:", "s256:")))
+
 
 if __name__ == "__main__":
     unittest.main()

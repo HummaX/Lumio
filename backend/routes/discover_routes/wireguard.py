@@ -114,19 +114,49 @@ def _write_wg_files_atomic(wg_dir: Path, conf_text: str, meta_payload: Dict[str,
 
 
 async def restore_wireguard_config_from_db(repo: Any, app_settings: Any = None) -> bool:
-    """Restore encrypted wg0.conf + wg0.meta.json from MongoDB onto a fresh server when missing on disk."""
+    """Two-way sync between disk wg0.conf and encrypted MongoDB backup (`wireguard_config_backup`).
+
+    - If wg0.conf already exists on disk but MongoDB has no backup yet, encrypt & save it to MongoDB.
+    - If wg0.conf is missing on disk and MongoDB has a backup, decrypt & restore it to disk (returns True).
+    """
     cfg = app_settings or global_settings
     wg_dir = cfg.wireguard_dir
     wg_path = wg_dir / "wg0.conf"
-    if wg_path.is_file() and wg_path.stat().st_size > 0:
-        return False
     if repo is None or not hasattr(repo, "get_setting"):
         return False
+
+    doc = None
     try:
         doc = await repo.get_setting(WIREGUARD_BACKUP_SETTING_KEY)
-        enc = str((doc or {}).get("encrypted_conf") or "").strip() if isinstance(doc, dict) else ""
-        if not enc:
-            return False
+    except Exception as exc:
+        logger.warning("WireGuard DB read skipped: %s", exc)
+        return False
+
+    enc = str((doc or {}).get("encrypted_conf") or "").strip() if isinstance(doc, dict) else ""
+
+    if wg_path.is_file() and wg_path.stat().st_size > 0:
+        if not enc and hasattr(repo, "save_setting"):
+            try:
+                conf_text = await asyncio.to_thread(wg_path.read_text, encoding="utf-8")
+                if "[Interface]" in conf_text and "[Peer]" in conf_text:
+                    meta_payload = await asyncio.to_thread(_load_wg_meta, wg_dir)
+                    enc_conf = _encrypt_wg_payload(conf_text.encode("utf-8"), cfg)
+                    await repo.save_setting(
+                        WIREGUARD_BACKUP_SETTING_KEY,
+                        {
+                            "encrypted_conf": enc_conf,
+                            "meta": meta_payload,
+                            "updated_at": datetime.now(timezone.utc).isoformat(),
+                        },
+                    )
+                    logger.info("Backed up existing disk WireGuard wg0.conf to MongoDB")
+            except Exception as exc:
+                logger.warning("Existing WireGuard DB backup skipped: %s", exc)
+        return False
+
+    if not enc:
+        return False
+    try:
         conf_text = _decrypt_wg_payload(enc, cfg).decode("utf-8")
         if "[Interface]" not in conf_text or "[Peer]" not in conf_text:
             return False

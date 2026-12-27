@@ -146,12 +146,12 @@ async def _list_all_client_profile_keys(repo: Any) -> List[str]:
     try:
         if hasattr(repo, "settings_col") and repo.settings_col is not None:
             cursor = repo.settings_col.find(
-                {"key": {"$regex": f"^{re.escape(_PROFILE_PREFIX)}"}},
-                {"key": 1},
+                {"_id": {"$regex": f"^{re.escape(_PROFILE_PREFIX)}"}},
+                {"_id": 1},
             )
             docs = await cursor.to_list(length=1000)
             for d in docs:
-                k = str(d.get("key") or "")
+                k = str(d.get("_id") or "")
                 if k.startswith(_PROFILE_PREFIX):
                     keys.add(k)
         elif hasattr(repo, "_settings") and isinstance(repo._settings, dict):

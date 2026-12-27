@@ -1,0 +1,440 @@
+x-logging: &default_logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: media_mongodb
+    restart: unless-stopped
+    logging: *default_logging
+    mem_limit: ${MONGO_MEM_LIMIT:-4g}
+    security_opt:
+      - no-new-privileges:true
+    command: ["mongod", "--wiredTigerCacheSizeGB", "${MONGO_CACHE_GB:-2}"]
+    ports:
+      # Restricted to localhost (127.0.0.1) to prevent public internet access on OVHcloud
+      - "127.0.0.1:27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}
+      MONGO_INITDB_DATABASE: ${MONGO_INITDB_DATABASE:-media_db}
+    volumes:
+      # Persistent MongoDB data stored directly on the 1TB Block Storage volume
+      - ${STORAGE_DIR:-/mnt/storage}/mongodb:/data/db
+    networks:
+      - media_net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongo-express:
+    image: mongo-express:latest
+    container_name: media_mongo_express
+    profiles: ["optional"]
+    restart: unless-stopped
+    ports:
+      # Bound to MONGO_EXPRESS_BIND (defaults to 127.0.0.1 for SSH tunnel security; switch to 0.0.0.0 for public access)
+      - "${MONGO_EXPRESS_BIND:-127.0.0.1}:8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_ADMINUSERNAME: ${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}
+      ME_CONFIG_MONGODB_ADMINPASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}
+      ME_CONFIG_MONGODB_SERVER: mongodb
+      ME_CONFIG_MONGODB_PORT: 27017
+      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_USER:-admin}
+      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASS:?Configure Mongo Express password}
+      ME_CONFIG_MONGODB_ENABLE_ADMIN: "true"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - media_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: media_redis
+    restart: unless-stopped
+    logging: *default_logging
+    mem_limit: ${REDIS_MEM_LIMIT:-512m}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - 'if [ -n "$$REDIS_PASSWORD" ]; then exec redis-server --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction --requirepass "$$REDIS_PASSWORD"; else exec redis-server --appendonly yes --maxmemory 384mb --maxmemory-policy noeviction; fi'
+    volumes:
+      - ${STORAGE_DIR:-/mnt/storage}/redis:/data
+    networks:
+      - media_net
+    healthcheck:
+      test: ["CMD-SHELL", "if [ -n \"$$REDIS_PASSWORD\" ]; then REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping; else redis-cli ping; fi | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build: &backend_build
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: media_backend
+    restart: unless-stopped
+    logging: *default_logging
+    init: true
+    cpus: ${PROCESSING_CPUS:-4}
+    mem_limit: ${PROCESSING_MEM_LIMIT:-4g}
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment: &backend_environment
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - MONGODB_URL=${MONGODB_URL:-mongodb://${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}:${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}@mongodb:27017/${MONGO_INITDB_DATABASE:-media_db}?authSource=admin}
+      - DATABASE_NAME=${MONGO_INITDB_DATABASE:-media_db}
+      - REDIS_URL=${REDIS_URL:-redis://:${REDIS_PASSWORD:-}@redis:6379/0}
+      - REDIS_WORKER_CONCURRENCY=${REDIS_WORKER_CONCURRENCY:-4}
+      - LOG_FORMAT=${LOG_FORMAT:-json}
+      - SENTRY_DSN=${SENTRY_DSN:-}
+      - ENABLE_EXTERNAL_URLS=${ENABLE_EXTERNAL_URLS:-true}
+      - ALLOW_PUBLIC_REGISTRATION=${ALLOW_PUBLIC_REGISTRATION:-false}
+      - ALLOW_AUTO_CATALOG_RESET=${ALLOW_AUTO_CATALOG_RESET:-false}
+      - PYTHONDONTWRITEBYTECODE=1
+      - MEDIA_WORKER_CONCURRENCY=${MEDIA_WORKER_CONCURRENCY:-4}
+      - PORT=${PORT:-8000}
+      - DOMAIN=${DOMAIN:-}
+      - COLAB_PROFILES_DIR=/data/colab_profiles
+      - COLAB_CLI_ASSIGN_RETRIES=0
+      - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
+      - DISABLE_AUTH=${DISABLE_AUTH:-false}
+      - REQUIRE_WEB_CODE=${REQUIRE_WEB_CODE:-true}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
+      - GO_STREAMER_URL=${GO_STREAMER_URL:-http://go-streamer:8090}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - ADMIN_DEFAULT_PASSWORD=${ADMIN_DEFAULT_PASSWORD:?Configure the initial administrator password}
+      - GOOGLE_CREDENTIALS_FILE=${GOOGLE_CREDENTIALS_FILE:-/mnt/storage/config/credentials.json}
+      - GOOGLE_TOKEN_FILE=${GOOGLE_TOKEN_FILE:-/mnt/storage/config/token.json}
+      - GOOGLE_DRIVE_FOLDER_ID=${GOOGLE_DRIVE_FOLDER_ID:-}
+      - RESERVED_CPU_CORES=${RESERVED_CPU_CORES:-1}
+      - FFMPEG_THREADS=${FFMPEG_THREADS:-}
+      - TOTAL_RAM_GB=${TOTAL_RAM_GB:-32}
+      - RESERVED_RAM_RATIO=${RESERVED_RAM_RATIO:-0.10}
+      - CLOUD_PIPELINE_RAM_RATIO=${CLOUD_PIPELINE_RAM_RATIO:-0.90}
+      - PROCESSING_CPU_RATIO=${PROCESSING_CPU_RATIO:-0.90}
+      - PROCESSING_RAM_RATIO=${PROCESSING_RAM_RATIO:-0.90}
+      - PROCESSING_DISK_RATIO=${PROCESSING_DISK_RATIO:-0.90}
+      - RESERVED_DISK_RATIO=${RESERVED_DISK_RATIO:-0.10}
+      - MAX_CONCURRENT_FFMPEG=${MAX_CONCURRENT_FFMPEG:-4}
+      - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
+      - HLS_SESSION_IDLE_SECONDS=${HLS_SESSION_IDLE_SECONDS:-120}
+      - MAX_HLS_SESSIONS=${MAX_HLS_SESSIONS:-4}
+      - SPRITES_DIR=${SPRITES_DIR:-/mnt/storage/sprites}
+      - QBITTORRENT_URL=${QBITTORRENT_URL:-http://gluetun:8080}
+      - QBITTORRENT_DOWNLOAD_DIR=${QBITTORRENT_DOWNLOAD_DIR:-/downloads}
+      - STREMIO_SERVER_URL=${STREMIO_SERVER_URL:-http://gluetun:11470}
+      - APP_GIT_COMMIT=${APP_GIT_COMMIT:-}
+      - APP_LAST_UPDATED=${APP_LAST_UPDATED:-}
+      - STREMIO_ADDON_URL=${STREMIO_ADDON_URL:-https://torrentio.strem.fun}
+      - REQUIRE_VPN_FOR_STREMIO=${REQUIRE_VPN_FOR_STREMIO:-true}
+      - GLUETUN_CONTROL_URL=${GLUETUN_CONTROL_URL:-http://gluetun:8000}
+      - GLUETUN_API_KEY=${GLUETUN_API_KEY:-changeme}
+      - GLUETUN_WIREGUARD_DIR=${GLUETUN_WIREGUARD_DIR:-/gluetun/wireguard}
+      - HTTP_PROXY=${VPN_HTTP_PROXY:-}
+      - HTTPS_PROXY=${VPN_HTTP_PROXY:-}
+      - http_proxy=${VPN_HTTP_PROXY:-}
+      - https_proxy=${VPN_HTTP_PROXY:-}
+      - NO_PROXY=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com,colab.research.google.com,.colab.research.google.com,colab.google,.colab.google}
+      - no_proxy=${VPN_NO_PROXY:-localhost,127.0.0.1,mongodb,redis,gluetun,backend,go-streamer,nginx,caddy,googleapis.com,.googleapis.com,accounts.google.com,oauth2.googleapis.com,drive.google.com,.googleusercontent.com,colab.research.google.com,.colab.research.google.com,colab.google,.colab.google}
+    volumes:
+      # Mount 1TB block storage for media, metadata, subtitles, and database
+      - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
+      - ${STORAGE_DIR:-/mnt/storage}/colab_profiles:/data/colab_profiles
+      - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}
+      - ./gluetun:/gluetun:ro
+      - ./gluetun/wireguard:/gluetun/wireguard
+      - ./backend:/app/backend:ro
+      - ./frontend:/frontend:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - media_net
+
+  redis-worker:
+    build: *backend_build
+    container_name: media_redis_worker
+    restart: unless-stopped
+    logging: *default_logging
+    init: true
+    cpus: ${WORKER_CPUS:-2}
+    mem_limit: ${WORKER_MEM_LIMIT:-2g}
+    security_opt:
+      - no-new-privileges:true
+    working_dir: /app
+    command: ["python", "-m", "backend.redis_worker"]
+    environment: *backend_environment
+    volumes:
+      - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
+      - ./backend:/app/backend:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, redis; redis.from_url(os.environ['REDIS_URL'], socket_connect_timeout=2).ping()"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+    networks:
+      - media_net
+
+  gluetun:
+    image: qmcgaw/gluetun:latest
+    container_name: media_gluetun
+    restart: unless-stopped
+    logging: *default_logging
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      - VPN_SERVICE_PROVIDER=${VPN_SERVICE_PROVIDER:-custom}
+      - VPN_TYPE=${VPN_TYPE:-wireguard}
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
+      - WIREGUARD_PUBLIC_KEY=${WIREGUARD_PUBLIC_KEY:-}
+      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES:-}
+      - VPN_ENDPOINT_IP=${VPN_ENDPOINT_IP:-}
+      - VPN_ENDPOINT_PORT=${VPN_ENDPOINT_PORT:-51820}
+      - FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000,8080,8888}
+      - FIREWALL_OUTBOUND_SUBNETS=${FIREWALL_OUTBOUND_SUBNETS:-172.16.0.0/12,192.168.0.0/16,10.0.0.0/8}
+      - HTTPPROXY=on
+      - HTTPPROXY_LISTENING_ADDRESS=:8888
+      - HTTP_CONTROL_SERVER_ADDRESS=:8000
+      - HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE={"auth":"apikey","apikey":"${GLUETUN_API_KEY:-changeme}"}
+    volumes:
+      - ./gluetun:/gluetun
+    networks:
+      - media_net
+
+  vpn-stats:
+    image: alpine:3.20
+    container_name: media_vpn_stats
+    restart: unless-stopped
+    logging: *default_logging
+    user: "10001:10001"
+    security_opt:
+      - no-new-privileges:true
+    network_mode: "service:gluetun"
+    depends_on:
+      - gluetun
+    cpus: 0.1
+    mem_limit: 32m
+    volumes:
+      - ./gluetun:/gluetun
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          line=$$(awk '/^[[:space:]]*(tun|wg)[0-9]+:/{f=$$0; exit} END{if (f) print f}' /proc/net/dev 2>/dev/null || true)
+          if [ -n "$$line" ]; then
+            iface=$$(echo "$$line" | awk -F: '{gsub(/^[[:space:]]+|[[:space:]]+$$/, "", $$1); print $$1}')
+            stats=$$(echo "$$line" | awk -F: '{print $$2}' | awk '{print $$1, $$9}')
+            rx=$$(echo "$$stats" | awk '{print $$1}')
+            tx=$$(echo "$$stats" | awk '{print $$2}')
+            now=$$(date +%s)
+            printf '{"interface":"%s","rx_bytes":%s,"tx_bytes":%s,"updated_at":%s}\n' "$$iface" "$${rx:-0}" "$${tx:-0}" "$$now" > /gluetun/vpn_traffic.json.tmp 2>/dev/null && mv -f /gluetun/vpn_traffic.json.tmp /gluetun/vpn_traffic.json 2>/dev/null || true
+          fi
+          sleep 5
+        done
+
+  qbittorrent:
+    image: lscr.io/linuxserver/qbittorrent:latest
+    container_name: media_qbittorrent
+    restart: unless-stopped
+    logging: *default_logging
+    network_mode: "service:gluetun"
+    depends_on:
+      - gluetun
+    environment:
+      - PUID=10001
+      - PGID=10001
+      - TZ=Etc/UTC
+      - WEBUI_PORT=8080
+    volumes:
+      - ./qbittorrent:/config
+      - ${STORAGE_DIR:-/mnt/storage}/videos:/downloads
+
+  stremio:
+    image: stremio/server:latest
+    container_name: media_stremio
+    profiles: ["optional"]
+    restart: unless-stopped
+    logging: *default_logging
+    network_mode: "service:gluetun"
+    depends_on:
+      - gluetun
+    environment:
+      - NO_CORS=1
+      - CASTING_DISABLED=1
+    volumes:
+      - ./stremio-cache:/root/.stremio-server
+
+  media-worker:
+    build: *backend_build
+    container_name: media_worker
+    profiles: ["legacy"]
+    restart: unless-stopped
+    logging: *default_logging
+    init: true
+    cpus: ${WORKER_CPUS:-2}
+    mem_limit: ${WORKER_MEM_LIMIT:-2g}
+    security_opt:
+      - no-new-privileges:true
+    working_dir: /app/backend
+    command: ["python", "-m", "media_worker"]
+    environment: *backend_environment
+    volumes:
+      - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
+      - ./backend:/app/backend:ro
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; assert os.path.isdir('/app/backend')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - media_net
+
+  jdownloader:
+    image: jlesage/jdownloader-2:latest
+    container_name: media_jdownloader
+    profiles: ["optional"]
+    restart: unless-stopped
+    logging: *default_logging
+    shm_size: 4g
+    ports:
+      # Bound to JDOWNLOADER_BIND (defaults to 127.0.0.1 for SSH tunnel security; switch to 0.0.0.0 for direct browser access)
+      - "${JDOWNLOADER_BIND:-127.0.0.1}:5800:5800"
+    environment:
+      - USER_ID=10001
+      - GROUP_ID=10001
+      - VNC_PASSWORD=${JDOWNLOADER_PASSWORD:?Configure JDownloader password}
+      - JVM_OPTIONS=-Xms1024m -Xmx4096m
+    volumes:
+      # Persistent configuration & JDownloader settings on 1TB block storage
+      - ${STORAGE_DIR:-/mnt/storage}/jdownloader:/config
+      # Dedicated Folder Watch volume for auto-crawling jobs
+      - ${STORAGE_DIR:-/mnt/storage}/jdownloader/folderwatch:/watchfolder
+      # Downloads land directly in the video directory
+      - ${STORAGE_DIR:-/mnt/storage}/videos:/output
+    networks:
+      - media_net
+
+  go-streamer:
+    build:
+      context: ./go-streamer
+      dockerfile: Dockerfile
+    container_name: media_go_streamer
+    restart: unless-stopped
+    logging: *default_logging
+    init: true
+    cpus: ${STREAMER_CPUS:-2}
+    mem_limit: ${STREAMER_MEM_LIMIT:-512m}
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - LISTEN_ADDR=:8090
+      - BACKEND_URL=http://backend:8000
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configure the original JWT key}
+      - DISABLE_AUTH=${DISABLE_AUTH:-false}
+      - PORT=${PORT:-8000}
+      - DOMAIN=${DOMAIN:-}
+      - COLAB_PROFILES_DIR=/data/colab_profiles
+      - COLAB_CLI_ASSIGN_RETRIES=0
+      - STORAGE_DIR=${STORAGE_DIR:-/mnt/storage}
+      - HLS_RAM_DIR=${HLS_RAM_DIR:-/mnt/hls-ram}
+    volumes:
+      - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}:ro
+      - ${HLS_RAM_DIR:-/mnt/hls-ram}:${HLS_RAM_DIR:-/mnt/hls-ram}:ro
+    depends_on:
+      - backend
+    networks:
+      - media_net
+
+  nginx:
+    image: nginx:alpine
+    container_name: media_nginx
+    restart: unless-stopped
+    logging: *default_logging
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - go-streamer
+    networks:
+      - media_net
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: media_caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    logging: *default_logging
+    mem_limit: 256m
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - DOMAIN=${DOMAIN:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${STORAGE_DIR:-/mnt/storage}/caddy/data:/data
+      - ${STORAGE_DIR:-/mnt/storage}/caddy/config:/config
+    depends_on:
+      - backend
+      - go-streamer
+    networks:
+      - media_net
+
+  mongo-backup:
+    image: mongo:7.0
+    container_name: media_mongo_backup
+    profiles: ["backup"]
+    restart: unless-stopped
+    logging: *default_logging
+    security_opt:
+      - no-new-privileges:true
+    entrypoint: ["/bin/sh", "-c", "while true; do bash /backup_mongo.sh; sleep 86400; done"]
+    environment:
+      - MONGODB_URL=${MONGODB_URL:-mongodb://${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}:${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}@mongodb:27017/${MONGO_INITDB_DATABASE:-media_db}?authSource=admin}
+      - BACKUP_DIR=/backups/mongo
+      - BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7}
+    volumes:
+      - ./scripts/backup_mongo.sh:/backup_mongo.sh:ro
+      - ${STORAGE_DIR:-/mnt/storage}/backups:/backups
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - media_net
+
+networks:
+  media_net:
+    driver: bridge

@@ -1,0 +1,1779 @@
+"""Targeted regression tests for full-stack audit bug fixes."""
+
+import asyncio
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.auth import DeviceSessionStore, hash_password
+from backend.config import Settings
+from backend.database import InMemoryMediaRepository
+import backend.drive_catalog as drive_catalog
+from backend.subtitle_queue import subtitle_queue_manager
+
+
+class BugfixRegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(prefix="lumio-bugfix-")
+        self.root = Path(self.tmp.name)
+        self.storage = self.root / "storage"
+        self.storage.mkdir(parents=True, exist_ok=True)
+        self.repo = InMemoryMediaRepository()
+        self.settings = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            HLS_RAM_DIR=str(self.root / "hls"),
+            SPRITES_DIR=str(self.root / "sprites"),
+            JWT_SECRET_KEY="bugfix-regression-test-secret-key-at-least-32-chars",
+            DISABLE_AUTH=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_drive_catalog_get_and_save_config_no_nameerror(self):
+        async def _run():
+            with patch.object(drive_catalog, "get_drive_config_from_db", new=AsyncMock(return_value=None)), patch.object(
+                drive_catalog, "save_drive_config_to_db", new=AsyncMock(return_value=None)
+            ):
+                cfg = await drive_catalog.get_drive_config(username="alice")
+                self.assertEqual(cfg["auth_type"], "none")
+                saved = await drive_catalog.save_drive_config(
+                    {"auth_type": "api_key", "api_key": "AIzaSyTestKey123456"}, username="alice"
+                )
+                self.assertEqual(saved["auth_type"], "api_key")
+                again = await drive_catalog.get_drive_config(username="alice")
+                self.assertEqual(again["api_key"], "AIzaSyTestKey123456")
+
+        asyncio.run(_run())
+
+    def test_settings_has_sufficient_ssd_reserve(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=1024,
+        )
+        self.assertTrue(cfg.has_sufficient_ssd_reserve(incoming_bytes=0))
+        self.assertFalse(cfg.has_sufficient_ssd_reserve(incoming_bytes=10**18))
+        # Nonexistent path safely returns True
+        self.assertTrue(cfg.has_sufficient_ssd_reserve(target_path=self.root / "does-not-exist"))
+
+    def test_vault_info_returns_403_for_non_vault_user_and_200_for_vault_user(self):
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "viewer_no_vault",
+                    "password_hash": hash_password("pass1234"),
+                    "role": "viewer",
+                    "permissions": {"library": True, "vault": False},
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("adminpass123"),
+                    "role": "admin",
+                }
+            )
+        )
+        app = create_app(settings=self.settings, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            tok_viewer = client.post(
+                "/api/auth/token", json={"username": "viewer_no_vault", "password": "pass1234"}
+            ).json()["access_token"]
+            res_forbidden = client.get(
+                "/api/media/vault-info", headers={"Authorization": f"Bearer {tok_viewer}"}
+            )
+            self.assertEqual(res_forbidden.status_code, 403)
+
+            tok_admin = client.post(
+                "/api/auth/token", json={"username": "admin", "password": "adminpass123"}
+            ).json()["access_token"]
+            res_ok = client.get(
+                "/api/media/vault-info", headers={"Authorization": f"Bearer {tok_admin}"}
+            )
+            self.assertEqual(res_ok.status_code, 200)
+            self.assertIn("vault_path", res_ok.json())
+
+    def test_consolidate_duplicates_preserves_distinct_admin_sessions(self):
+        async def _run():
+            store = DeviceSessionStore()
+            await store.register(
+                session_id="adm-sess-1",
+                username="admin",
+                role="admin",
+                device_label="Admin Session",
+                platform="admin",
+                ip="unknown",
+                refresh_jti="jti-adm-1",
+                ttl_seconds=3600,
+            )
+            await store.register(
+                session_id="adm-sess-2",
+                username="admin",
+                role="admin",
+                device_label="Admin Session",
+                platform="admin",
+                ip="unknown",
+                refresh_jti="jti-adm-2",
+                ttl_seconds=3600,
+            )
+            # Also add duplicate non-admin sessions to verify normal consolidation still works
+            store._sessions["usr-sess-1"] = {
+                "session_id": "usr-sess-1",
+                "device_id": "dev-1",
+                "username": "alice",
+                "role": "user",
+                "device_label": "Chrome · Windows",
+                "platform": "web",
+                "ip": "1.2.3.4",
+                "ip_history": ["1.2.3.4"],
+                "login_count": 1,
+                "refresh_jti": "jti-u1",
+                "created_at": "2026-01-01T00:00:00",
+                "last_seen": "2026-01-01T00:00:00",
+                "exp_ts": 9999999999.0,
+            }
+            store._sessions["usr-sess-2"] = {
+                "session_id": "usr-sess-2",
+                "device_id": "dev-1",
+                "username": "alice",
+                "role": "user",
+                "device_label": "Chrome · Windows",
+                "platform": "web",
+                "ip": "1.2.3.5",
+                "ip_history": ["1.2.3.5"],
+                "login_count": 1,
+                "refresh_jti": "jti-u2",
+                "created_at": "2026-01-01T01:00:00",
+                "last_seen": "2026-01-01T01:00:00",
+                "exp_ts": 9999999999.0,
+            }
+
+            removed = await store.consolidate_duplicates()
+            self.assertEqual(removed, 1)
+            # Admin sessions are never persisted in device_session_store
+            admin_sessions = await store.list_for_user("admin")
+            self.assertEqual(len(admin_sessions), 0)
+            alice_sessions = await store.list_for_user("alice")
+            self.assertEqual(len(alice_sessions), 1)
+            self.assertEqual(alice_sessions[0]["login_count"], 2)
+
+        asyncio.run(_run())
+
+    def test_admin_zero_ip_device_and_telemetry_logs(self):
+        """Admin users must never leave IP logs, device session logs, or playback telemetry, and legacy records must be purged."""
+        from backend.analytics import playback_analytics
+        from backend.auth import device_session_store
+
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("adminpass123"),
+                    "role": "admin",
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "alice",
+                    "password_hash": hash_password("alicepass123"),
+                    "role": "user",
+                }
+            )
+        )
+        # Seed legacy historical admin IP/device/telemetry records to prove automatic purge
+        asyncio.run(
+            self.repo.save_setting(
+                "client_sessions_index",
+                {"client_ids": ["admin:legacy-cid-1234", "alice:user-cid-5678"]},
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                "client_profile:admin:legacy-cid-1234",
+                {
+                    "client_id": "admin:legacy-cid-1234",
+                    "browser_name": "Chrome",
+                    "os_name": "Windows",
+                    "current_ip": "203.0.113.99",
+                    "ip_history": [{"ip": "203.0.113.99", "seen_count": 5}],
+                    "ip_change_log": [{"ip": "203.0.113.99"}],
+                    "continue_watching": [],
+                },
+            )
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                "client_profile:alice:user-cid-5678",
+                {
+                    "client_id": "alice:user-cid-5678",
+                    "browser_name": "Safari",
+                    "os_name": "iOS",
+                    "current_ip": "198.51.100.4",
+                    "ip_history": [{"ip": "198.51.100.4", "seen_count": 1}],
+                    "ip_change_log": [],
+                    "continue_watching": [],
+                },
+            )
+        )
+        device_session_store._sessions["legacy-adm-sid"] = {
+            "session_id": "legacy-adm-sid",
+            "username": "admin",
+            "role": "admin",
+            "device_label": "Chrome · Windows",
+            "platform": "web",
+            "ip": "203.0.113.99",
+            "ip_history": ["203.0.113.99"],
+            "login_count": 3,
+            "exp_ts": 9999999999.0,
+        }
+        playback_analytics.record_event(
+            username="admin", video_id="vid-adm-1", startup_ms=500, rebuffer_count=2, platform="android"
+        )
+
+        app = create_app(settings=self.settings, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            # 1. Admin login must not store device session or dc_device_id cookie
+            login_res = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "adminpass123"},
+                headers={"User-Agent": "Mozilla/5.0 Chrome/120 Windows", "X-Forwarded-For": "203.0.113.55"},
+            )
+            self.assertEqual(login_res.status_code, 200)
+            tok_admin = login_res.json()["access_token"]
+            hdr_admin = {"Authorization": f"Bearer {tok_admin}", "X-Client-Id": "adm-browser-9999"}
+
+            # 2. Admin /api/client/session must NOT log IP or appear in /api/client/sessions
+            reg_res = client.post("/api/client/session", headers={**hdr_admin, "X-Forwarded-For": "203.0.113.55"})
+            self.assertEqual(reg_res.status_code, 200)
+            self.assertEqual(reg_res.json().get("ip_history"), [])
+
+            sess_res = client.get("/api/client/sessions", headers=hdr_admin)
+            self.assertEqual(sess_res.status_code, 200)
+            returned_cids = [s["client_id"] for s in sess_res.json()["sessions"]]
+            self.assertNotIn("admin:adm-browser-9999", returned_cids)
+            self.assertNotIn("admin:legacy-cid-1234", returned_cids)
+            self.assertIn("alice:user-cid-5678", returned_cids)
+
+            # 3. Admin device sessions list must be empty and legacy admin session purged
+            dev_res = client.get("/api/auth/admin/sessions", headers=hdr_admin)
+            self.assertEqual(dev_res.status_code, 200)
+            self.assertEqual(
+                [s for s in dev_res.json()["sessions"] if str(s.get("username", "")).lower() == "admin"],
+                [],
+            )
+            self.assertNotIn("legacy-adm-sid", device_session_store._sessions)
+
+            # 4. Admin playback telemetry must be skipped and historical admin telemetry purged
+            tel_res = client.post(
+                "/api/media/telemetry/playback",
+                json={"video_id": "vid-adm-2", "startup_ms": 420, "rebuffer_count": 1, "platform": "android"},
+                headers=hdr_admin,
+            )
+            self.assertEqual(tel_res.status_code, 200)
+            self.assertFalse(tel_res.json()["recorded"])
+
+            ana_res = client.get("/api/media/admin/analytics", headers=hdr_admin)
+            self.assertEqual(ana_res.status_code, 200)
+            self.assertEqual(
+                [e for e in ana_res.json()["recent_events"] if str(e.get("username", "")).lower() == "admin"],
+                [],
+            )
+
+    def test_list_subtitles_surfaces_uploading_active_job(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        fake_job_id = "sub-uploading-test-1"
+        subtitle_queue_manager._jobs[fake_job_id] = {
+            "job_id": fake_job_id,
+            "owner_username": "admin",
+            "source_type": "local",
+            "source_id": "vid-upload-state-1",
+            "status": "UPLOADING",
+            "stage": "Uploading FLAC...",
+            "percentage": 18.0,
+            "created_ts": 100.0,
+        }
+        try:
+            with TestClient(app) as client:
+                res = client.get("/api/subtitles/local/vid-upload-state-1")
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertIsNotNone(body["active_job"])
+                self.assertEqual(body["active_job"]["job_id"], fake_job_id)
+                self.assertEqual(body["active_job"]["status"], "UPLOADING")
+        finally:
+            subtitle_queue_manager._jobs.pop(fake_job_id, None)
+
+    def test_upload_preserves_507_and_cleans_part_file(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        call_count = {"n": 0}
+
+        def _fail_on_second_call(_settings, incoming_bytes=0):
+            call_count["n"] += 1
+            if call_count["n"] >= 2:
+                raise HTTPException(status_code=507, detail="SSD reserve tripped mid-upload")
+
+        with TestClient(app) as client, patch(
+            "backend.routes.media._ensure_ssd_reserve_available",
+            side_effect=_fail_on_second_call,
+        ):
+            # >16 MB payload triggers mid-stream reserve check
+            big_payload = b"\x00" * (16 * 1024 * 1024 + 64)
+            res = client.post(
+                "/api/media/upload",
+                files={"file": ("big_test.mp4", big_payload, "video/mp4")},
+            )
+            self.assertEqual(res.status_code, 507)
+            part_files = list((self.storage / "videos").glob("*.part"))
+            self.assertEqual(part_files, [])
+
+    def test_import_drive_file_initializes_broker_when_missing(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+
+        class _FakeProvider:
+            pass
+
+        with TestClient(app) as client:
+            app.state.transfer_broker = None
+            with patch(
+                "backend.routes.sync_routes.files._get_cached_account_provider",
+                new=AsyncMock(return_value=_FakeProvider()),
+            ), patch(
+                "backend.routes.sync_routes.files.get_drive_item_details",
+                new=AsyncMock(return_value={"id": "gd123", "name": "clip.mp4", "size": 1024, "is_folder": False}),
+            ), patch(
+                "backend.routes.sync_routes.files.run_download_drive_job",
+                new=AsyncMock(return_value=None),
+            ):
+                res = client.post("/api/sync/accounts/primary/files/gd123/import-to-server", json={})
+                self.assertEqual(res.status_code, 200, res.text)
+                self.assertEqual(res.json()["status"], "queued")
+
+    def test_upload_video_to_secondary_drive_account_when_primary_is_api_key(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        sample = self.storage / "videos" / "vid-sec-up.mp4"
+        sample.parent.mkdir(parents=True, exist_ok=True)
+        sample.write_bytes(b"FAKEVIDEO" * 16)
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "vid-sec-up",
+                    "title": "Secondary Upload Test",
+                    "source": "LOCAL",
+                    "local_path": str(sample),
+                    "file_size_bytes": sample.stat().st_size,
+                    "status": "LOCAL_READY",
+                    "owner_username": "admin",
+                }
+            )
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+
+        class _FakeSecondaryProvider:
+            async def upload_file(self, *args, **kwargs):
+                return {"id": "gd-up-1", "name": "Secondary Upload Test.mp4"}
+
+            async def close(self):
+                return None
+
+        with TestClient(app) as client, patch.object(
+            drive_catalog,
+            "get_drive_config",
+            new=AsyncMock(return_value={"auth_type": "api_key", "api_key": "AIzaPrimaryKey"}),
+        ), patch(
+            "backend.drive_accounts.get_drive_account",
+            new=AsyncMock(return_value={"account_id": "acct_sec", "auth_type": "oauth"}),
+        ), patch(
+            "backend.drive_accounts.build_provider_for_account",
+            return_value=_FakeSecondaryProvider(),
+        ), patch(
+            "backend.routes.media_routes.uploads.run_upload_drive_job",
+            new=AsyncMock(return_value=None),
+        ):
+            # Primary should still be blocked (400 api_key read-only)
+            res_primary = client.post("/api/media/vid-sec-up/upload-drive", json={})
+            self.assertEqual(res_primary.status_code, 400)
+
+            # Secondary OAuth account must succeed (200 uploading)
+            res_sec = client.post(
+                "/api/media/vid-sec-up/upload-drive",
+                json={"account_id": "acct_sec"},
+            )
+            self.assertEqual(res_sec.status_code, 200, res_sec.text)
+            self.assertEqual(res_sec.json()["status"], "uploading")
+
+    def test_internal_stream_resolve_drive_returns_direct_upstream_not_fallback(self):
+        import hashlib
+        import hmac
+        from backend.providers.base import RemoteFileMetadata
+        from backend.providers.gdrive import GoogleDriveProvider
+
+        app = create_app(settings=self.settings, db=self.repo, testing=True)
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "alice",
+                    "password_hash": hash_password("alicepass123"),
+                    "role": "user",
+                    "permissions": {"drive": True},
+                }
+            )
+        )
+        internal_secret = hmac.new(
+            self.settings.JWT_SECRET_KEY.encode("utf-8"),
+            b"driveconnector:go-streamer:v1",
+            hashlib.sha256,
+        ).hexdigest()
+
+        fake_provider = GoogleDriveProvider(api_key="", drive_service=None)
+        fake_provider._access_token = "ya29.direct-token-123"
+        fake_provider._token_expiry = 9999999999.0
+
+        with TestClient(app) as client, patch(
+            "backend.routes.sync_routes.files._get_cached_account_provider",
+            new=AsyncMock(return_value=fake_provider),
+        ), patch.object(
+            fake_provider,
+            "get_metadata",
+            new=AsyncMock(
+                return_value=RemoteFileMetadata(
+                    id="gdFileDirect123",
+                    name="Movie.mp4",
+                    size=50_000_000,
+                    mime_type="video/mp4",
+                )
+            ),
+        ):
+            res = client.get(
+                "/internal/stream-resolve?kind=drive&id=gdFileDirect123&asset=primary&username=alice&auth_mode=signed",
+                headers={"X-Internal-Auth": internal_secret},
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            body = res.json()
+            self.assertTrue(body["allowed"])
+            self.assertFalse(body["fallback_proxy"])
+            self.assertEqual(body["upstream_bearer"], "ya29.direct-token-123")
+            self.assertIn("gdFileDirect123?alt=media", body["upstream_url"])
+            self.assertEqual(body["mime_type"], "video/mp4")
+
+    def test_cloud_stream_download_resumes_full_range_beyond_24mb_burst(self):
+        from backend.providers.base import RemoteFileMetadata
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        total_size = 50 * 1024 * 1024  # 50 MB (> 24 MB CLOUD_STREAM_BURST_BYTES)
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "cloud-big-dl",
+                    "title": "Big Cloud Video",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gd-big-50mb",
+                    "file_size_bytes": total_size,
+                    "status": "REMOTE_ONLY",
+                    "owner_username": "admin",
+                }
+            )
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        requested_ranges = []
+
+        class _BigCloudProvider:
+            async def get_metadata(self, file_id: str):
+                return RemoteFileMetadata(id=file_id, name="big.mp4", size=total_size, mime_type="video/mp4")
+
+            async def read_range(self, file_id: str, start: int, end: int, chunk_size: int = 512 * 1024):
+                requested_ranges.append((start, end))
+                # Yield a small representative slice (header verification is what matters)
+                yield b"\x00" * 16
+
+        app.state.storage_provider = _BigCloudProvider()
+        with TestClient(app) as client:
+            # Verify Content-Range for download=1 resumes all the way to EOF (not capped at 24 MB)
+            with client.stream(
+                "GET",
+                "/api/media/cloud-big-dl/stream?download=1",
+                headers={"Range": "bytes=1048576-"},
+            ) as resp:
+                self.assertEqual(resp.status_code, 206)
+                self.assertEqual(
+                    resp.headers.get("content-range"),
+                    f"bytes 1048576-{total_size - 1}/{total_size}",
+                )
+
+    def test_sync_trigger_rejects_concurrent_sync_when_global_or_user_syncing(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        svc = drive_catalog.DriveCatalogService(repository=self.repo)
+        svc._is_syncing = True
+        app.state.drive_sync_service = svc
+
+        with TestClient(app) as client:
+            res_trig = client.post("/api/sync/trigger", json={})
+            self.assertEqual(res_trig.status_code, 409)
+            self.assertTrue(svc.is_syncing)
+
+    def test_subtitle_owner_scoping_cancel_guard_vault_migration_and_delete_cleanup(self):
+        from backend.subtitle_queue import (
+            get_subtitled_source_ids,
+            list_tracks_for_source,
+            upsert_subtitle_track,
+        )
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        sub_dir = self.storage / "subtitles" / "local"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        vtt_file = sub_dir / "tr_owner_1.vtt"
+        srt_file = sub_dir / "tr_owner_1.srt"
+        vtt_file.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n", encoding="utf-8")
+        srt_file.write_text("1\n00:00:01,000 --> 00:00:02,000\nHello\n", encoding="utf-8")
+
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "vid-sub-lifecycle",
+                    "title": "Sub Lifecycle",
+                    "source": "LOCAL",
+                    "status": "LOCAL_READY",
+                    "owner_username": "admin",
+                    "is_hidden": False,
+                }
+            )
+        )
+        asyncio.run(
+            upsert_subtitle_track(
+                self.repo,
+                {
+                    "track_id": "tr_owner_1",
+                    "owner_username": "alice",
+                    "source_type": "local",
+                    "source_id": "vid-sub-lifecycle",
+                    "language": "en",
+                    "task": "transcribe",
+                    "vtt_path": str(vtt_file),
+                    "srt_path": str(srt_file),
+                    "created_at": "2026-01-01T00:00:00Z",
+                },
+            )
+        )
+
+        # 1. Owner scoping: bob must NOT see alice's CC badge (matches list_tracks_for_source)
+        bob_ids = asyncio.run(
+            get_subtitled_source_ids(self.repo, source_types=["local"], owner_username="bob", is_admin=False)
+        )
+        alice_ids = asyncio.run(
+            get_subtitled_source_ids(self.repo, source_types=["local"], owner_username="alice", is_admin=False)
+        )
+        self.assertNotIn("vid-sub-lifecycle", bob_ids)
+        self.assertIn("vid-sub-lifecycle", alice_ids)
+
+        # 2. cancel_job must not overwrite a completed LOCAL_READY job
+        jid = "sub-done-guard-1"
+        subtitle_queue_manager._jobs[jid] = {
+            "job_id": jid,
+            "owner_username": "admin",
+            "source_type": "local",
+            "source_id": "vid-sub-lifecycle",
+            "status": "LOCAL_READY",
+            "stage": "Done",
+            "percentage": 100.0,
+            "created_ts": 100.0,
+        }
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        try:
+            res_job = subtitle_queue_manager.cancel_job(app, jid, "admin", is_admin=True)
+            self.assertEqual(res_job["status"], "LOCAL_READY")
+        finally:
+            subtitle_queue_manager._jobs.pop(jid, None)
+
+        # 3. Moving video to Vault migrates track source_type from local -> vault; deleting removes files
+        with TestClient(app) as client:
+            r_hide = client.post("/api/media/vid-sub-lifecycle/flags", json={"is_hidden": True})
+            self.assertEqual(r_hide.status_code, 200)
+            vault_tracks = asyncio.run(
+                list_tracks_for_source(self.repo, source_type="vault", source_id="vid-sub-lifecycle", is_admin=True)
+            )
+            self.assertEqual(len(vault_tracks), 1)
+            local_tracks = asyncio.run(
+                list_tracks_for_source(self.repo, source_type="local", source_id="vid-sub-lifecycle", is_admin=True)
+            )
+            self.assertEqual(len(local_tracks), 0)
+
+            r_del = client.delete("/api/media/vid-sub-lifecycle")
+            self.assertEqual(r_del.status_code, 200)
+            after_del = asyncio.run(
+                list_tracks_for_source(self.repo, source_type="vault", source_id="vid-sub-lifecycle", is_admin=True)
+            )
+            self.assertEqual(len(after_del), 0)
+            self.assertFalse(vtt_file.exists())
+            self.assertFalse(srt_file.exists())
+
+    def test_cancel_first_job_during_t4_colab_new_tears_down_immediately_without_warm_idle(self):
+        import time
+        import backend.subtitle_queue as sq
+        from backend.subtitle_queue import SubtitleQueueManager
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        mgr = SubtitleQueueManager()
+
+        colab_cmds = []
+        fake_cand = {
+            "account_id": "ai_test_1",
+            "email": "test@example.com",
+            "env": {},
+            "config_path": self.root / "colab.json",
+            "ineligible_gpus": [],
+        }
+
+        async def _fake_get_active_colab_env(_repo):
+            return {"gpu_preference": "T4", "candidates": [fake_cand]}
+
+        async def _fake_extract_audio(_app, _job, cancel_ev, parallel_slots=1):
+            # Stay pending until cancelled
+            await cancel_ev.wait()
+            raise asyncio.CancelledError("cancelled")
+
+        async def _run():
+            job_id_holder = {}
+
+            async def _fake_run_colab_cmd(args, env=None, config_path=None, timeout=60.0):
+                colab_cmds.append(list(args))
+                if args and args[0] == "new":
+                    # Simulate user cancelling first_job while `colab new --gpu T4` is in flight
+                    mgr.cancel_job(app, job_id_holder["id"], "admin", is_admin=True)
+                    return 0, "session started", ""
+                if args and args[0] == "stop":
+                    return 0, "stopped", ""
+                return 0, "", ""
+
+            with patch.object(sq, "_WARM_IDLE_SECONDS", 30.0), patch.object(
+                sq, "get_active_colab_env", new=_fake_get_active_colab_env
+            ), patch.object(
+                sq, "run_colab_cmd", new=_fake_run_colab_cmd
+            ), patch.object(
+                mgr, "_extract_audio_for_job", new=_fake_extract_audio
+            ):
+                job = await mgr.enqueue_job(
+                    app=app,
+                    repo=self.repo,
+                    username="admin",
+                    source_type="local",
+                    source_id="vid-cancel-provision",
+                    local_path=str(self.root / "dummy.mp4"),
+                    title="Cancel During Provision",
+                )
+                job_id_holder["id"] = job["job_id"]
+                t0 = time.monotonic()
+                assert mgr._worker_task is not None
+                await asyncio.wait_for(mgr._worker_task, timeout=3.0)
+                elapsed = time.monotonic() - t0
+                # Must tear down immediately (<3s), never waiting 30s in _WARM_IDLE_SECONDS
+                self.assertLess(elapsed, 3.0)
+                self.assertTrue(any(cmd[0] == "new" and "--gpu" in cmd for cmd in colab_cmds))
+                self.assertTrue(any(cmd[0] == "stop" for cmd in colab_cmds))
+                self.assertEqual(mgr.get_job(job["job_id"])["status"], "CANCELLED")
+                self.assertEqual(mgr.active_account_ids(), set())
+
+        asyncio.run(_run())
+
+    def test_openapi_schema_emits_zero_duplicate_operation_id_warnings(self):
+        import warnings
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            schema = app.openapi()
+
+        dup_warnings = [
+            str(w.message) for w in caught if "Duplicate Operation ID" in str(w.message)
+        ]
+        self.assertEqual(dup_warnings, [])
+        self.assertIn("/api/health", schema["paths"])
+        self.assertIn("get", schema["paths"]["/api/health"])
+        self.assertIn("head", schema["paths"]["/api/health"])
+        with TestClient(app) as client:
+            self.assertEqual(client.head("/api/health").status_code, 200)
+            self.assertEqual(client.get("/api/health").status_code, 200)
+
+    def test_internal_stream_resolve_drive_upgrades_octet_stream_and_encodes_unicode_filename(self):
+        import hashlib
+        import hmac
+        from backend.providers.base import RemoteFileMetadata
+        from backend.providers.gdrive import GoogleDriveProvider
+
+        app = create_app(settings=self.settings, db=self.repo, testing=True)
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "alice",
+                    "password_hash": hash_password("alicepass123"),
+                    "role": "user",
+                    "permissions": {"drive": True},
+                }
+            )
+        )
+        internal_secret = hmac.new(
+            self.settings.JWT_SECRET_KEY.encode("utf-8"),
+            b"driveconnector:go-streamer:v1",
+            hashlib.sha256,
+        ).hexdigest()
+
+        fake_provider = GoogleDriveProvider(api_key="", drive_service=None)
+        fake_provider._access_token = "ya29.direct-token-unicode"
+        fake_provider._token_expiry = 9999999999.0
+
+        with TestClient(app) as client, patch(
+            "backend.routes.sync_routes.files._get_cached_account_provider",
+            new=AsyncMock(return_value=fake_provider),
+        ), patch.object(
+            fake_provider,
+            "get_metadata",
+            new=AsyncMock(
+                return_value=RemoteFileMetadata(
+                    id="gdFileUnicode1",
+                    name="映画テスト.mkv",
+                    size=1024,
+                    mime_type="application/octet-stream",
+                )
+            ),
+        ):
+            res = client.get(
+                "/internal/stream-resolve?kind=drive&id=gdFileUnicode1&asset=primary&username=alice&auth_mode=signed",
+                headers={"X-Internal-Auth": internal_secret},
+            )
+            self.assertEqual(res.status_code, 200)
+            body = res.json()
+            self.assertTrue(body["allowed"])
+            self.assertEqual(body["mime_type"], "video/x-matroska")
+            self.assertIn("filename*=UTF-8''", body["content_disposition"])
+
+        # Zero-byte Drive item returns 404 instead of streaming empty content
+        with TestClient(app) as client, patch(
+            "backend.routes.sync_routes.files._get_cached_account_provider",
+            new=AsyncMock(return_value=fake_provider),
+        ), patch.object(
+            fake_provider,
+            "get_metadata",
+            new=AsyncMock(
+                return_value=RemoteFileMetadata(
+                    id="gdFileZero1",
+                    name="empty.mp4",
+                    size=0,
+                    mime_type="video/mp4",
+                )
+            ),
+        ):
+            res_zero = client.get(
+                "/internal/stream-resolve?kind=drive&id=gdFileZero1&asset=primary&username=alice&auth_mode=signed",
+                headers={"X-Internal-Auth": internal_secret},
+            )
+            self.assertEqual(res_zero.status_code, 200)
+            body_zero = res_zero.json()
+            self.assertFalse(body_zero["allowed"])
+            self.assertEqual(body_zero["status_code"], 404)
+
+        # Filename with '/' must percent-encode '/' in RFC 5987 filename*
+        with TestClient(app) as client, patch(
+            "backend.routes.sync_routes.files._get_cached_account_provider",
+            new=AsyncMock(return_value=fake_provider),
+        ), patch.object(
+            fake_provider,
+            "get_metadata",
+            new=AsyncMock(
+                return_value=RemoteFileMetadata(
+                    id="gdFileSlash1",
+                    name="Season 1/Ep 01.mp4",
+                    size=2048,
+                    mime_type="video/mp4",
+                )
+            ),
+        ):
+            res_slash = client.get(
+                "/internal/stream-resolve?kind=drive&id=gdFileSlash1&asset=primary&username=alice&auth_mode=signed",
+                headers={"X-Internal-Auth": internal_secret},
+            )
+            self.assertEqual(res_slash.status_code, 200)
+            self.assertIn("filename*=UTF-8''Season%201%2FEp%2001.mp4", res_slash.json()["content_disposition"])
+
+        # FileNotFoundError & KeyError must return 404 directly (not fallback_proxy: True / HTTP 400)
+        with TestClient(app) as client, patch(
+            "backend.routes.sync_routes.files._get_cached_account_provider",
+            new=AsyncMock(return_value=fake_provider),
+        ), patch.object(
+            fake_provider,
+            "get_metadata",
+            new=AsyncMock(side_effect=FileNotFoundError("Google Drive file not found: gdMissing1")),
+        ):
+            res_404 = client.get(
+                "/internal/stream-resolve?kind=drive&id=gdMissing1&asset=primary&username=alice&auth_mode=signed",
+                headers={"X-Internal-Auth": internal_secret},
+            )
+            self.assertEqual(res_404.status_code, 200)
+            body_404 = res_404.json()
+            self.assertFalse(body_404["allowed"])
+            self.assertEqual(body_404["status_code"], 404)
+
+            tok_alice = client.post(
+                "/api/auth/token", json={"username": "alice", "password": "alicepass123"}
+            ).json()["access_token"]
+            res_direct_404 = client.get(
+                "/api/sync/accounts/primary/files/gdMissing1/stream",
+                headers={"Authorization": f"Bearer {tok_alice}"},
+            )
+            self.assertEqual(res_direct_404.status_code, 404)
+
+        with TestClient(app) as client, patch(
+            "backend.routes.sync_routes.files._get_cached_account_provider",
+            new=AsyncMock(side_effect=KeyError("Google Drive account 'acct_missing' not found.")),
+        ):
+            res_acct_404 = client.get(
+                "/internal/stream-resolve?kind=drive&id=gdAny1&asset=acct_missing&username=alice&auth_mode=signed",
+                headers={"X-Internal-Auth": internal_secret},
+            )
+            self.assertEqual(res_acct_404.status_code, 200)
+            body_acct_404 = res_acct_404.json()
+            self.assertFalse(body_acct_404["allowed"])
+            self.assertEqual(body_acct_404["status_code"], 404)
+
+    def test_subtitle_queue_precancelled_cleanup_and_second_job_failure_tears_down_without_warm_idle(self):
+        import time
+        import backend.subtitle_queue as sq
+        from backend.subtitle_queue import SubtitleQueueManager
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+
+        fake_cand = {
+            "account_id": "ai_test_2",
+            "email": "test2@example.com",
+            "env": {},
+            "config_path": self.root / "colab2.json",
+            "ineligible_gpus": [],
+        }
+
+        async def _fake_get_active_colab_env(_repo):
+            return {"gpu_preference": "T4", "candidates": [fake_cand]}
+
+        # 1. Pre-cancelled job dropped in _run_batch_loop must clean up _cancel_events, _extract_tasks, and FLAC file
+        async def _run_precancel():
+            mgr = SubtitleQueueManager()
+            leaked_flac = self.root / "pre_cancel_audio.flac"
+            leaked_flac.write_bytes(b"FLACDATA")
+            job_id = "sub-precancel-1"
+            job = {
+                "job_id": job_id,
+                "owner_username": "admin",
+                "source_type": "local",
+                "source_id": "vid-precancel",
+                "status": "CANCELLED",
+                "stage": "Cancelled",
+                "title": "PreCancel",
+                "created_ts": 1.0,
+            }
+            ev = asyncio.Event()
+            ev.set()
+            mgr._jobs[job_id] = job
+            mgr._cancel_events[job_id] = ev
+            mgr._queue.append(job)
+
+            async def _already_done():
+                return leaked_flac, 10.0
+
+            mgr._extract_tasks[job_id] = asyncio.create_task(_already_done())
+            await asyncio.sleep(0)
+            await mgr._run_batch_loop(app, self.repo)
+            self.assertNotIn(job_id, mgr._cancel_events)
+            self.assertNotIn(job_id, mgr._extract_tasks)
+            self.assertFalse(leaked_flac.exists())
+
+        asyncio.run(_run_precancel())
+
+        # 2. Job 1 succeeds (setting should_keep_warm=True), Job 2 fails -> must tear down immediately (<3s), not wait 30s
+        async def _run_second_fail():
+            mgr = SubtitleQueueManager()
+            colab_cmds = []
+            extract_calls = {"n": 0}
+
+            async def _fake_extract_audio(_app, job, _cancel_ev, parallel_slots=1):
+                extract_calls["n"] += 1
+                p = self.root / f"{job['job_id']}.flac"
+                p.write_bytes(b"FLAC")
+                if job["source_id"] == "vid-fail-2":
+                    raise RuntimeError("Simulated extraction crash on job 2")
+                return p, 12.0
+
+            async def _fake_run_colab_cmd(args, env=None, config_path=None, timeout=60.0):
+                colab_cmds.append(list(args))
+                if args and args[0] == "download":
+                    target_path = Path(args[-1])
+                    if target_path.suffix == ".srt":
+                        target_path.write_text("1\n00:00:01,000 --> 00:00:02,000\nHi\n", encoding="utf-8")
+                    elif target_path.suffix == ".vtt":
+                        target_path.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n", encoding="utf-8")
+                    elif target_path.name.endswith(".meta.json"):
+                        target_path.write_text('{"gpu_tier":"T4","engine":"Whisper","language":"en","cue_count":1}', encoding="utf-8")
+                return 0, "ok", ""
+
+            async def _fake_exec_streaming(**_kwargs):
+                return None
+
+            with patch.object(sq, "_WARM_IDLE_SECONDS", 30.0), patch.object(
+                sq, "get_active_colab_env", new=_fake_get_active_colab_env
+            ), patch.object(
+                sq, "run_colab_cmd", new=_fake_run_colab_cmd
+            ), patch.object(
+                mgr, "_extract_audio_for_job", new=_fake_extract_audio
+            ), patch.object(
+                mgr, "_run_remote_exec_streaming", new=_fake_exec_streaming
+            ):
+                j1 = await mgr.enqueue_job(
+                    app=app,
+                    repo=self.repo,
+                    username="admin",
+                    source_type="local",
+                    source_id="vid-ok-1",
+                    local_path=str(self.root / "ok1.mp4"),
+                    title="Job 1 OK",
+                )
+                j2 = await mgr.enqueue_job(
+                    app=app,
+                    repo=self.repo,
+                    username="admin",
+                    source_type="local",
+                    source_id="vid-fail-2",
+                    local_path=str(self.root / "fail2.mp4"),
+                    title="Job 2 Fail",
+                )
+                t0 = time.monotonic()
+                assert mgr._worker_task is not None
+                await asyncio.wait_for(mgr._worker_task, timeout=3.0)
+                elapsed = time.monotonic() - t0
+                self.assertLess(elapsed, 3.0)
+                self.assertEqual(mgr.get_job(j1["job_id"])["status"], "LOCAL_READY")
+                self.assertEqual(mgr.get_job(j2["job_id"])["status"], "FAILED")
+                self.assertEqual(sum(1 for c in colab_cmds if c and c[0] == "new"), 1)
+                self.assertEqual(sum(1 for c in colab_cmds if c and c[0] == "stop"), 1)
+
+        asyncio.run(_run_second_fail())
+
+        # 3. Two queued jobs: first_job cancelled mid-`colab new` on T4 -> second_job reuses VM, completes, then tears down
+        async def _run_cancel_first_reuse_second():
+            mgr = SubtitleQueueManager()
+            colab_cmds = []
+            j1_id = {}
+            both_queued = asyncio.Event()
+
+            async def _fake_extract_audio(_app, job, cancel_ev, parallel_slots=1):
+                if job["source_id"] == "vid-c1":
+                    await cancel_ev.wait()
+                    raise asyncio.CancelledError("cancelled")
+                p = self.root / f"{job['job_id']}.flac"
+                p.write_bytes(b"FLAC2")
+                return p, 8.0
+
+            async def _fake_run_colab_cmd(args, env=None, config_path=None, timeout=60.0):
+                colab_cmds.append(list(args))
+                if args and args[0] == "new":
+                    await both_queued.wait()
+                    mgr.cancel_job(app, j1_id["id"], "admin", is_admin=True)
+                    return 0, "started", ""
+                if args and args[0] == "download":
+                    target_path = Path(args[-1])
+                    if target_path.suffix == ".srt":
+                        target_path.write_text("1\n00:00:01,000 --> 00:00:02,000\nTwo\n", encoding="utf-8")
+                    elif target_path.suffix == ".vtt":
+                        target_path.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nTwo\n", encoding="utf-8")
+                    elif target_path.name.endswith(".meta.json"):
+                        target_path.write_text('{"gpu_tier":"T4","engine":"Whisper","language":"en","cue_count":1}', encoding="utf-8")
+                return 0, "ok", ""
+
+            async def _fake_exec_streaming(**_kwargs):
+                return None
+
+            with patch.object(sq, "_WARM_IDLE_SECONDS", 0.05), patch.object(
+                sq, "get_active_colab_env", new=_fake_get_active_colab_env
+            ), patch.object(
+                sq, "run_colab_cmd", new=_fake_run_colab_cmd
+            ), patch.object(
+                mgr, "_extract_audio_for_job", new=_fake_extract_audio
+            ), patch.object(
+                mgr, "_run_remote_exec_streaming", new=_fake_exec_streaming
+            ):
+                j1 = await mgr.enqueue_job(
+                    app=app,
+                    repo=self.repo,
+                    username="admin",
+                    source_type="local",
+                    source_id="vid-c1",
+                    local_path=str(self.root / "c1.mp4"),
+                    title="First Cancelled",
+                )
+                j1_id["id"] = j1["job_id"]
+                j2 = await mgr.enqueue_job(
+                    app=app,
+                    repo=self.repo,
+                    username="admin",
+                    source_type="local",
+                    source_id="vid-c2",
+                    local_path=str(self.root / "c2.mp4"),
+                    title="Second Reuses VM",
+                )
+                both_queued.set()
+                assert mgr._worker_task is not None
+                await asyncio.wait_for(mgr._worker_task, timeout=3.0)
+                self.assertEqual(mgr.get_job(j1["job_id"])["status"], "CANCELLED")
+                self.assertEqual(mgr.get_job(j2["job_id"])["status"], "LOCAL_READY")
+                # Strictly 1 `colab new` (VM reused by j2) and 1 `colab stop`
+                self.assertEqual(sum(1 for c in colab_cmds if c and c[0] == "new"), 1)
+                self.assertEqual(sum(1 for c in colab_cmds if c and c[0] == "stop"), 1)
+
+        asyncio.run(_run_cancel_first_reuse_second())
+
+    def test_admin_analytics_counts_direct_and_go_streamer_active_streams_and_bandwidth(self) -> None:
+        """Mobile/Web direct streams and go-streamer bandwidth must surface in /api/media/admin/analytics."""
+        from backend.analytics import playback_analytics
+        import backend.routes.media_routes.analytics as analytics_route
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        client = TestClient(app)
+
+        # Simulate a mobile direct stream burst (2 MB) via FastAPI + 1 active stream (6.5 MB/s) in go-streamer
+        playback_analytics._recent_streams.clear()
+        playback_analytics._stream_byte_samples.clear()
+        playback_analytics.record_stream_activity("local:mobile-vid-1", 2 * 1024 * 1024)
+
+        async def _fake_go_stats():
+            return 1, 6.5
+
+        with patch.object(analytics_route, "_fetch_go_streamer_live_stats", new=_fake_go_stats):
+            resp = client.get("/api/media/admin/analytics?days=7")
+            self.assertEqual(resp.status_code, 200)
+            body = resp.json()
+            self.assertGreaterEqual(body["active_hls_streams"], 2)
+            self.assertGreater(body["bandwidth_mbs"], 6.5)
+
+        playback_analytics._recent_streams.clear()
+        playback_analytics._stream_byte_samples.clear()
+
+    def test_whisper_high_recall_segment_assembly_and_postfilter(self) -> None:
+        """Mixed word-aligned/text-only segments must never drop cues, and 2-4x natural repeats must survive."""
+        from types import SimpleNamespace
+        from backend.colab_scripts import lumio_transcribe as lt
+
+        seg_with_words = SimpleNamespace(
+            start=1.0,
+            end=2.4,
+            text="Hey come closer.",
+            words=[
+                SimpleNamespace(word="Hey", start=1.0, end=1.3),
+                SimpleNamespace(word="come", start=1.4, end=1.8),
+                SimpleNamespace(word="closer.", start=1.8, end=2.4),
+            ],
+        )
+        seg_without_words = SimpleNamespace(
+            start=3.0,
+            end=4.8,
+            text="Right there, don't stop.",
+            words=None,
+        )
+        seg_with_words_2 = SimpleNamespace(
+            start=5.5,
+            end=6.5,
+            text="Yes yes yes!",
+            words=[
+                SimpleNamespace(word="Yes", start=5.5, end=5.8),
+                SimpleNamespace(word="yes", start=5.8, end=6.1),
+                SimpleNamespace(word="yes!", start=6.1, end=6.5),
+            ],
+        )
+
+        assembled = lt.build_cues_from_segments([seg_with_words, seg_without_words, seg_with_words_2])
+        texts = [c["text"] for c in assembled]
+        self.assertEqual(len(texts), 3)
+        self.assertIn("Right there, don't stop.", texts)
+
+        # Natural 3x-4x repeated cues & breath/whisper SDH tags survive; 5th+ identical cue & phantoms are filtered
+        sample_cues = [
+            {"start": 0.5, "end": 1.0, "text": "(breathes softly)"},
+            {"start": 1.0, "end": 1.8, "text": "Yes, yes, yes!"},
+            {"start": 2.0, "end": 2.5, "text": "Oh god"},
+            {"start": 3.0, "end": 3.5, "text": "Oh god"},
+            {"start": 4.0, "end": 4.5, "text": "Oh god"},
+            {"start": 5.0, "end": 5.5, "text": "Oh god"},
+            {"start": 6.0, "end": 6.5, "text": "Oh god"},  # 5th consecutive -> dropped
+            {"start": 7.0, "end": 8.0, "text": "Thank you for watching."},  # phantom -> dropped
+            {"start": 8.1, "end": 8.5, "text": "[BLANK_AUDIO]"},  # blank marker -> dropped
+            {"start": 8.6, "end": 8.9, "text": "(sighs) (whispers) (breathes)"},  # exact prompt echo -> dropped
+            {"start": 9.0, "end": 11.0, "text": "yeah yeah yeah yeah yeah yeah"},  # 6x stutter -> collapsed
+        ]
+        cleaned = lt.clean_hallucinated_cues(sample_cues)
+        cleaned_texts = [c["text"] for c in cleaned]
+        self.assertIn("(breathes softly)", cleaned_texts)
+        self.assertIn("Yes, yes, yes!", cleaned_texts)
+        self.assertEqual(cleaned_texts.count("Oh god"), 4)
+        self.assertNotIn("Thank you for watching.", cleaned_texts)
+        self.assertNotIn("[BLANK_AUDIO]", cleaned_texts)
+        self.assertNotIn("(sighs) (whispers) (breathes)", cleaned_texts)
+        self.assertEqual(cleaned_texts[-1], "yeah, yeah")
+
+    def test_whisper_high_recall_sequential_kwargs_and_dynaudnorm_filter(self) -> None:
+        """Verify VAD-free full-audio Whisper SDH breath/whisper settings, silence guard, and FFmpeg dynaudnorm."""
+        import sys
+        from types import SimpleNamespace
+        from backend.colab_scripts import lumio_transcribe as lt
+        from backend import subtitle_worker
+
+        captured_kwargs: dict = {}
+
+        class _FakeModel:
+            def transcribe(
+                self,
+                audio,
+                language=None,
+                task="transcribe",
+                beam_size=5,
+                best_of=5,
+                patience=1.0,
+                temperature=0.0,
+                vad_filter=False,
+                vad_parameters=None,
+                suppress_tokens=None,
+                word_timestamps=False,
+                condition_on_previous_text=True,
+                no_speech_threshold=0.6,
+                compression_ratio_threshold=2.4,
+                log_prob_threshold=-1.0,
+                repetition_penalty=1.0,
+                no_repeat_ngram_size=0,
+                initial_prompt=None,
+                hallucination_silence_threshold=None,
+            ):
+                captured_kwargs.update(
+                    {
+                        "language": language,
+                        "beam_size": beam_size,
+                        "vad_filter": vad_filter,
+                        "suppress_tokens": suppress_tokens,
+                        "no_speech_threshold": no_speech_threshold,
+                        "compression_ratio_threshold": compression_ratio_threshold,
+                        "log_prob_threshold": log_prob_threshold,
+                        "no_repeat_ngram_size": no_repeat_ngram_size,
+                        "initial_prompt": initial_prompt,
+                        "hallucination_silence_threshold": hallucination_silence_threshold,
+                    }
+                )
+                return [SimpleNamespace(start=0.5, end=2.0, text="(sighs) Whispered line.", words=None)], SimpleNamespace(
+                    duration=10.0
+                )
+
+        fake_fw = SimpleNamespace()
+        with patch.dict(sys.modules, {"faster_whisper": fake_fw}), patch.object(
+            lt, "_decode_audio_to_16k_float32", return_value=("fake.flac", 10.0)
+        ), patch.object(lt, "_load_whisper_model", return_value=(_FakeModel(), "float16")):
+            cues, lang, ct = lt.run_whisper_large_v3(Path("fake.flac"), {"gpu_tier": "T4", "batch_size": 16})
+
+        self.assertEqual(lang, "en")
+        self.assertEqual(ct, "float16")
+        self.assertEqual(len(cues), 1)
+        self.assertFalse(captured_kwargs["vad_filter"])
+        self.assertEqual(captured_kwargs["suppress_tokens"], [])
+        self.assertGreaterEqual(captured_kwargs["no_speech_threshold"], 0.80)
+        self.assertLessEqual(captured_kwargs["log_prob_threshold"], -1.8)
+        self.assertEqual(captured_kwargs["no_repeat_ngram_size"], 0)
+        self.assertIn("(breathes)", str(captured_kwargs["initial_prompt"]))
+        self.assertIsNone(captured_kwargs["hallucination_silence_threshold"])
+
+        # Verify subtitle_worker uses high-gain dynamic leveling (m=20, highpass=f=45) for quiet breaths & whispers
+        captured_cmd: list[str] = []
+
+        async def _fake_run_ffmpeg(cmd, out_path, **_kw):
+            captured_cmd.extend(cmd)
+            out_path.write_bytes(b"fLaC0000")
+
+        async def _run_extract():
+            with patch("backend.subtitle_worker.shutil.which", return_value="/usr/bin/ffmpeg"), patch.object(
+                subtitle_worker, "_probe_local_duration", new=AsyncMock(return_value=12.0)
+            ), patch.object(subtitle_worker, "_run_ffmpeg_with_progress", side_effect=_fake_run_ffmpeg):
+                out_p, _ = await subtitle_worker.extract_lossless_speech_flac(str(self.root / "in.mp4"), "test-dyna")
+                out_p.unlink(missing_ok=True)
+
+        asyncio.run(_run_extract())
+        af_idx = captured_cmd.index("-af")
+        self.assertIn("dynaudnorm=f=120:g=13:p=0.92:m=20:s=8", captured_cmd[af_idx + 1])
+        self.assertIn("highpass=f=45", captured_cmd[af_idx + 1])
+
+    def test_vpn_and_health_rbac_hides_vpn_and_host_telemetry_from_non_admins(self):
+        from backend.auth import hash_password, rate_limiter
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=False,
+            REQUIRE_VPN_FOR_DISCOVER=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("AdminPass123!"),
+                    "role": "admin",
+                    "created_at": "2026-12-27T00:00:00Z",
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "viewer1",
+                    "password_hash": hash_password("ViewerPass123!"),
+                    "role": "viewer",
+                    "created_at": "2026-12-27T00:00:00Z",
+                }
+            )
+        )
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            admin_tok = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "AdminPass123!"},
+            ).json()["access_token"]
+            viewer_tok = client.post(
+                "/api/auth/token",
+                json={"username": "viewer1", "password": "ViewerPass123!"},
+            ).json()["access_token"]
+            admin_h = {"Authorization": f"Bearer {admin_tok}"}
+            viewer_h = {"Authorization": f"Bearer {viewer_tok}"}
+
+            # Non-admin cannot access /api/vpn/status
+            self.assertEqual(client.get("/api/vpn/status", headers=viewer_h).status_code, 403)
+            # Admin can access /api/vpn/status
+            self.assertEqual(client.get("/api/vpn/status", headers=admin_h).status_code, 200)
+
+            # Non-admin /api/health omits host/storage/colab/queue telemetry
+            v_health = client.get("/api/health", headers=viewer_h).json()
+            self.assertEqual(v_health["status"], "healthy")
+            self.assertNotIn("storage", v_health)
+            self.assertNotIn("system", v_health)
+            self.assertNotIn("colab_ai", v_health)
+            self.assertNotIn("queue", v_health)
+
+            # Admin /api/health returns full telemetry
+            a_health = client.get("/api/health", headers=admin_h).json()
+            self.assertIn("storage", a_health)
+            self.assertIn("system", a_health)
+            self.assertIn("queue", a_health)
+            self.assertIn("build", a_health)
+
+    def test_cross_user_shared_cache_quota_zero_cost_vault_isolation_and_refcount_delete(self):
+        from backend.auth import hash_password, rate_limiter
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        for uname in ("alice", "bob"):
+            asyncio.run(
+                self.repo.save_user(
+                    {
+                        "username": uname,
+                        "password_hash": hash_password("UserPass123!"),
+                        "role": "editor",
+                        "created_at": "2026-12-27T00:00:00Z",
+                    }
+                )
+            )
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        shared_file = videos_dir / "shared_movie.mp4"
+        shared_bytes = b"SHARED_MOVIE_DATA" * 4096
+        shared_file.write_bytes(shared_bytes)
+
+        vault_file = videos_dir / "alice_vault.mp4"
+        vault_file.write_bytes(b"SECRET_VAULT_DATA" * 1024)
+
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "alice-pub-1",
+                    "title": "Shared Cinema",
+                    "source": "URL",
+                    "url": "https://cdn.example.com/shared-cinema.mp4",
+                    "local_path": str(shared_file),
+                    "file_size_bytes": len(shared_bytes),
+                    "status": "LOCAL_READY",
+                    "owner_username": "alice",
+                    "is_hidden": False,
+                    "is_cached_copy": False,
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "alice-vault-1",
+                    "title": "Private Vault Film",
+                    "source": "URL",
+                    "url": "https://cdn.example.com/vault-only.mp4",
+                    "local_path": str(vault_file),
+                    "file_size_bytes": vault_file.stat().st_size,
+                    "status": "LOCAL_READY",
+                    "owner_username": "alice",
+                    "is_hidden": True,
+                    "is_cached_copy": False,
+                }
+            )
+        )
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            alice_tok = client.post(
+                "/api/auth/token",
+                json={"username": "alice", "password": "UserPass123!"},
+            ).json()["access_token"]
+            bob_tok = client.post(
+                "/api/auth/token",
+                json={"username": "bob", "password": "UserPass123!"},
+            ).json()["access_token"]
+            alice_h = {"Authorization": f"Bearer {alice_tok}"}
+            bob_h = {"Authorization": f"Bearer {bob_tok}"}
+
+            # 1. Bob ingests the same public URL -> instant shared cache hit with 0 quota cost
+            with patch("backend.routes.media.validate_external_url", return_value="https://cdn.example.com/shared-cinema.mp4"):
+                res_bob = client.post(
+                    "/api/media/ingest-url",
+                    json={"url": "https://cdn.example.com/shared-cinema.mp4", "title": "Shared Cinema"},
+                    headers=bob_h,
+                )
+            self.assertEqual(res_bob.status_code, 200, res_bob.text)
+            body_bob = res_bob.json()
+            self.assertTrue(body_bob.get("cached"))
+            bob_vid = body_bob["video"]
+            self.assertTrue(bob_vid["is_cached_copy"])
+            self.assertEqual(bob_vid["cached_from_video_id"], "alice-pub-1")
+            self.assertEqual(bob_vid["local_path"], str(shared_file))
+
+            # 2. Quota accounting: Alice pays full bytes; Bob pays 0 bytes (counted as shared cache)
+            q_alice = client.get("/api/media/my-quota", headers=alice_h).json()
+            self.assertEqual(q_alice["total_bytes"], len(shared_bytes) + vault_file.stat().st_size)
+            self.assertEqual(q_alice["cached_count"], 0)
+            self.assertEqual(q_alice["cached_bytes"], 0)
+
+            q_bob = client.get("/api/media/my-quota", headers=bob_h).json()
+            self.assertEqual(q_bob["total_bytes"], 0)
+            self.assertEqual(q_bob["video_count"], 0)
+            self.assertEqual(q_bob["cached_count"], 1)
+            self.assertEqual(q_bob["cached_bytes"], len(shared_bytes))
+
+            # 3. Vault isolation: Bob ingesting Alice's hidden vault URL MUST NOT reuse Alice's vault file
+            with patch("backend.routes.media.validate_external_url", return_value="https://cdn.example.com/vault-only.mp4"), \
+                 patch("backend.routes.media.run_download_url_job", new=AsyncMock(return_value=None)):
+                res_vault = client.post(
+                    "/api/media/ingest-url",
+                    json={"url": "https://cdn.example.com/vault-only.mp4", "title": "Not Shared"},
+                    headers=bob_h,
+                )
+            self.assertEqual(res_vault.status_code, 200, res_vault.text)
+            self.assertFalse(res_vault.json().get("cached", False))
+            self.assertFalse(res_vault.json()["video"].get("is_cached_copy", False))
+
+            # 4. Reference-counted safe delete: deleting Alice's copy keeps file alive for Bob
+            del_a = client.delete("/api/media/alice-pub-1", headers=alice_h)
+            self.assertEqual(del_a.status_code, 200)
+            self.assertTrue(shared_file.exists(), "Shared file must NOT be unlinked while Bob still references it")
+
+            # Deleting Bob's copy (last remaining reference) unlinks the shared file on disk
+            del_b = client.delete(f"/api/media/{bob_vid['video_id']}", headers=bob_h)
+            self.assertEqual(del_b.status_code, 200)
+            self.assertFalse(shared_file.exists(), "Shared file should be unlinked once all references are deleted")
+
+    def test_random_user_avatars_shuffle_and_removed_legacy_routes(self):
+        from backend.auth import hash_password, rate_limiter
+        from backend.routes.auth_routes.helpers import AVATAR_PRESETS
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("AdminPass123!"),
+                    "role": "admin",
+                    "created_at": "2026-12-27T00:00:00Z",
+                }
+            )
+        )
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            admin_tok = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "AdminPass123!"},
+            ).json()["access_token"]
+            admin_h = {"Authorization": f"Bearer {admin_tok}"}
+
+            # Admin creates new user -> receives random avatar from AVATAR_PRESETS
+            created = client.post(
+                "/api/auth/admin/users",
+                json={"username": "charlie", "password": "CharliePass123!", "role": "viewer"},
+                headers=admin_h,
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            c_body = created.json()
+            c_avatar = (c_body.get("user") or c_body)["avatar"]
+            self.assertIn(c_avatar, AVATAR_PRESETS)
+
+            # User /me returns avatar & PATCH /api/auth/me/avatar shuffles it cleanly
+            c_tok = client.post(
+                "/api/auth/token",
+                json={"username": "charlie", "password": "CharliePass123!"},
+            ).json()["access_token"]
+            c_h = {"Authorization": f"Bearer {c_tok}"}
+
+            me = client.get("/api/auth/me", headers=c_h).json()
+            self.assertEqual(me["avatar"], c_avatar)
+
+            shuf = client.patch("/api/auth/me/avatar", json={}, headers=c_h)
+            self.assertEqual(shuf.status_code, 200, shuf.text)
+            new_avatar = shuf.json()["avatar"]
+            self.assertIn(new_avatar, AVATAR_PRESETS)
+            self.assertNotEqual(new_avatar, c_avatar)
+            self.assertEqual(client.get("/api/auth/me", headers=c_h).json()["avatar"], new_avatar)
+
+            # Invalid preset rejected with 400
+            bad = client.patch("/api/auth/me/avatar", json={"avatar": "not-a-real-avatar"}, headers=c_h)
+            self.assertEqual(bad.status_code, 400)
+
+            # Removed legacy routes return 404/405
+            self.assertEqual(client.get("/api/media/privacy-prefs", headers=admin_h).status_code, 404)
+            self.assertEqual(client.get("/api/media/folders", headers=admin_h).status_code, 404)
+            self.assertEqual(client.get("/api/sync/status", headers=admin_h).status_code, 404)
+            self.assertEqual(client.post("/api/sync/test", json={}, headers=admin_h).status_code, 404)
+            self.assertEqual(client.post("/api/media/adblock/refresh", headers=admin_h).status_code, 404)
+
+    def test_sync_jwt_secret_with_db_persists_and_adopts_key_across_redeployments(self):
+        import os as _os
+        from backend.auth import sync_jwt_secret_with_db
+        from backend.config import settings as global_settings
+
+        orig_global = global_settings.JWT_SECRET_KEY
+        orig_env = _os.environ.get("JWT_SECRET_KEY")
+        try:
+            key_server_1 = "first-server-jwt-secret-key-at-least-32-chars"
+            key_server_2 = "brand-new-vps-generated-jwt-secret-key-32-chars"
+            cfg1 = Settings(_env_file=None, STORAGE_DIR=str(self.storage), JWT_SECRET_KEY=key_server_1)
+
+            # 1. First boot persists JWT key into DB and mirrors to <storage>/config/.jwt_secret
+            adopted1 = asyncio.run(sync_jwt_secret_with_db(self.repo, cfg1))
+            self.assertEqual(adopted1, key_server_1)
+            stored_doc = asyncio.run(self.repo.get_setting("jwt_secret_config"))
+            self.assertEqual(stored_doc["jwt_secret_key"], key_server_1)
+            key_file = self.storage / "config" / ".jwt_secret"
+            self.assertTrue(key_file.is_file())
+            self.assertEqual(key_file.read_text(encoding="utf-8").strip(), key_server_1)
+
+            # 2. Second boot on a new VPS with a different .env key adopts the DB key instead of overwriting
+            storage2 = self.root / "storage_vps2"
+            storage2.mkdir(parents=True, exist_ok=True)
+            cfg2 = Settings(_env_file=None, STORAGE_DIR=str(storage2), JWT_SECRET_KEY=key_server_2)
+            adopted2 = asyncio.run(sync_jwt_secret_with_db(self.repo, cfg2))
+            self.assertEqual(adopted2, key_server_1)
+            self.assertEqual(cfg2.JWT_SECRET_KEY, key_server_1)
+            self.assertEqual(global_settings.JWT_SECRET_KEY, key_server_1)
+            self.assertEqual((storage2 / "config" / ".jwt_secret").read_text(encoding="utf-8").strip(), key_server_1)
+        finally:
+            global_settings.JWT_SECRET_KEY = orig_global
+            if orig_env is None:
+                _os.environ.pop("JWT_SECRET_KEY", None)
+            else:
+                _os.environ["JWT_SECRET_KEY"] = orig_env
+
+    def test_sync_site_domain_with_db_persists_and_restores_domain(self):
+        import os as _os
+        from backend.auth import sync_site_domain_with_db
+
+        orig_domain = _os.environ.get("DOMAIN")
+        try:
+            # 1. Server with DOMAIN configured normalizes & saves it in DB
+            saved = asyncio.run(sync_site_domain_with_db(self.repo, env_domain="https://app.example.com/"))
+            self.assertEqual(saved, "app.example.com")
+            stored_doc = asyncio.run(self.repo.get_setting("site_domain_config"))
+            self.assertEqual(stored_doc["domain"], "app.example.com")
+
+            # 2. Fresh server with empty DOMAIN automatically restores it from DB
+            _os.environ.pop("DOMAIN", None)
+            restored = asyncio.run(sync_site_domain_with_db(self.repo, env_domain=""))
+            self.assertEqual(restored, "app.example.com")
+            self.assertEqual(_os.environ.get("DOMAIN"), "app.example.com")
+        finally:
+            if orig_domain is None:
+                _os.environ.pop("DOMAIN", None)
+            else:
+                _os.environ["DOMAIN"] = orig_domain
+
+    def test_stale_continue_watching_pruned_on_read_and_reconcile_for_admin_and_users(self):
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        real_file = videos_dir / "still-here.mp4"
+        real_file.write_bytes(b"VALID_VIDEO")
+
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "still-here",
+                    "title": "Present Movie",
+                    "source": "LOCAL",
+                    "status": "LOCAL_READY",
+                    "local_path": str(real_file),
+                    "owner_username": "admin",
+                }
+            )
+        )
+        # Seed an unindexed admin browser profile containing both a missing old-server video and a real video
+        asyncio.run(
+            self.repo.save_setting(
+                "client_profile:admin-browser-9999",
+                {
+                    "client_id": "admin-browser-9999",
+                    "is_admin_profile": True,
+                    "continue_watching": [
+                        {
+                            "item_id": "old-server-deleted-vid",
+                            "title": "Old Server Movie",
+                            "source_type": "library",
+                            "position_seconds": 320.0,
+                            "duration_seconds": 1800.0,
+                            "watched": False,
+                            "updated_at": "2026-12-27T10:00:00Z",
+                        },
+                        {
+                            "item_id": "still-here",
+                            "title": "Present Movie",
+                            "source_type": "library",
+                            "position_seconds": 120.0,
+                            "duration_seconds": 1200.0,
+                            "watched": False,
+                            "updated_at": "2026-12-27T11:00:00Z",
+                        },
+                    ],
+                },
+            )
+        )
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            cw = client.get(
+                "/api/client/continue-watching",
+                headers={"X-Client-Id": "admin-browser-9999"},
+            ).json()
+            self.assertEqual([i["item_id"] for i in cw["items"]], ["still-here"])
+
+            # Verify stale entry was persisted out of the profile
+            saved_prof = asyncio.run(self.repo.get_setting("client_profile:admin-browser-9999"))
+            self.assertEqual([i["item_id"] for i in saved_prof["continue_watching"]], ["still-here"])
+
+    def test_vault_drive_videos_auto_restore_to_new_server_on_server_change(self):
+        from backend.routes.media_routes.catalog_maintenance import (
+            SERVER_INSTANCE_SETTING_KEY,
+            VAULT_RESTORE_SETTING_KEY,
+            restore_vault_drive_videos_on_server_change,
+        )
+        from backend.redis_queue import TransferJobBroker
+        from tests.fixtures import MockStorageProvider
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        asyncio.run(
+            self.repo.save_setting(
+                SERVER_INSTANCE_SETTING_KEY,
+                {"instance_id": "old-vps-1111", "registered_at": "2026-12-01T00:00:00Z"},
+            )
+        )
+        # 1. Vault video previously backed up to Google Drive (missing on new server SSD)
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "vault-drive-1",
+                    "title": "Private Vault Backup.mp4",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gdrive-vault-file-1",
+                    "status": "REMOTE_ONLY",
+                    "local_path": None,
+                    "is_hidden": True,
+                    "owner_username": "admin",
+                    "file_size_bytes": 128,
+                }
+            )
+        )
+        # 2. Normal (non-Vault) Drive video must NOT be auto-downloaded by Vault restore
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "public-drive-1",
+                    "title": "Public Cloud Film.mp4",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gdrive-pub-file-1",
+                    "status": "REMOTE_ONLY",
+                    "local_path": None,
+                    "is_hidden": False,
+                    "owner_username": "admin",
+                    "file_size_bytes": 128,
+                }
+            )
+        )
+
+        mock_provider = MockStorageProvider({"gdrive-vault-file-1": b"VAULT_RESTORED_BYTES" * 8})
+
+        async def _run():
+            transfers: dict = {}
+            broker = TransferJobBroker(redis_url="", transfers_mirror=transfers)
+            with patch("backend.routes.media._extract_and_save_metadata", new=AsyncMock(return_value={})):
+                res = await restore_vault_drive_videos_on_server_change(
+                    self.repo,
+                    cfg,
+                    broker=broker,
+                    transfers=transfers,
+                    server_changed=True,
+                    instance_id="new-vps-2222",
+                    previous_instance_id="old-vps-1111",
+                    drive_provider_override=mock_provider,
+                )
+                self.assertEqual(res["queued"], 1)
+                self.assertFalse(res["pending"])
+                self.assertIn("vault-drive-1", transfers)
+                self.assertTrue(transfers["vault-drive-1"]["is_hidden"])
+                self.assertNotIn("public-drive-1", transfers)
+                # Let bounded restore task complete
+                await asyncio.sleep(0.25)
+
+            v_vault = await self.repo.get_by_id("vault-drive-1")
+            self.assertEqual(v_vault["status"], "LOCAL_READY")
+            self.assertTrue(Path(v_vault["local_path"]).is_file())
+            self.assertEqual(Path(v_vault["local_path"]).read_bytes(), b"VAULT_RESTORED_BYTES" * 8)
+
+            v_pub = await self.repo.get_by_id("public-drive-1")
+            self.assertEqual(v_pub["status"], "REMOTE_ONLY")
+
+            state = await self.repo.get_setting(VAULT_RESTORE_SETTING_KEY)
+            self.assertEqual(state["pending_instance_id"], "")
+            fp = await self.repo.get_setting(SERVER_INSTANCE_SETTING_KEY)
+            self.assertEqual(fp["instance_id"], "new-vps-2222")
+
+        asyncio.run(_run())
+
+
+if __name__ == "__main__":
+    unittest.main()

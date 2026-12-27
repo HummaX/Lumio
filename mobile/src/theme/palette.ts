@@ -1,0 +1,36 @@
+/**
+ * Unified Midnight Obsidian × Electric Indigo / Laser Cyan / Rose Prism palette for Lumio Mobile.
+ * Matches the flagship Lumio 3D Prism brand emblem and Web studio design system 1:1.
+ */
+export const MIDNIGHT = {
+  bg: '#06080e',
+  bgDeep: '#040509',
+  surface: '#0f121b',
+  surfaceElevated: '#171c28',
+  surfaceWell: '#0a0d15',
+  dockBg: '#0c0f18',
+  textPrimary: '#f1f5fb',
+  textSecondary: '#cbd5e1',
+  textMuted: '#94a3b8',
+  textSubtle: '#64748b',
+  cyan: '#e0f2fe',
+  cyanBright: '#f0f9ff',
+  cyanSoft: '#ffffff',
+  indigo: '#818cf8',
+  indigoStrong: '#6366f1',
+  indigoSoft: '#c7d2fe',
+  emerald: '#34d399',
+  rose: '#fb7185',
+  amber: '#fbbf24',
+  sky: '#38bdf8',
+  violet: '#a78bfa',
+  border: 'rgba(148, 163, 255, 0.14)',
+  borderSubtle: 'rgba(148, 163, 255, 0.08)',
+  borderCyan: 'rgba(56, 189, 248, 0.34)',
+  borderCyanStrong: 'rgba(125, 211, 252, 0.54)',
+  borderIndigo: 'rgba(129, 140, 248, 0.42)',
+  glassCyan: 'rgba(56, 189, 248, 0.13)',
+  glassIndigo: 'rgba(99, 102, 241, 0.16)',
+  ctaBg: '#e0f2fe',
+  ctaText: '#06080e',
+} as const;

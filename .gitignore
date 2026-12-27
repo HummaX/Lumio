@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Node / Frontend
+node_modules/
+dist/
+.vite/
+
+# OS & IDE / AI scratch
+.DS_Store
+Thumbs.db
+.claude/
+
+# Runtime storage & local databases
+storage/
+storage_test/
+gluetun/
+qbittorrent/
+stremio-cache/
+*.db
+*.db-wal
+*.db-shm
+
+# Runtime credentials and OAuth state (never stage these files).
+backend/credentials.json
+backend/token.json
+backend/service-account*.json
+backend/service_account*.json
+backend/client_secret*.json
+client_secret*.json
+google_oauth_client.json
+.env
+
+# Mobile (Expo / React Native)
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/web-build/
+mobile/node_modules/

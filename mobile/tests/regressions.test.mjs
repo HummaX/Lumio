@@ -1,0 +1,274 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { emitModalToast, subscribeModalToast } from '../src/services/modalToastBus.ts';
+import { buildAdblockAndSnifferScript } from '../src/services/adblock.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const MOBILE_ROOT = path.resolve(__dirname, '..');
+const SRC_ROOT = path.join(MOBILE_ROOT, 'src');
+
+function readMobileFile(relPath) {
+  return fs.readFileSync(path.join(MOBILE_ROOT, relPath), 'utf8');
+}
+
+function listTsxFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...listTsxFiles(full));
+    } else if (entry.isFile() && entry.name.endsWith('.tsx')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+test('Regression: zero raw <Modal> usages outside LumioModal.tsx', () => {
+  const allowed = path.normalize(path.join(SRC_ROOT, 'components', 'ui', 'LumioModal.tsx'));
+  const offenders = [];
+
+  for (const file of listTsxFiles(SRC_ROOT)) {
+    if (path.normalize(file) === allowed) continue;
+    const text = fs.readFileSync(file, 'utf8');
+    if (/<Modal\b/.test(text) || /<\/Modal>/.test(text)) {
+      offenders.push(path.relative(MOBILE_ROOT, file));
+    }
+  }
+
+  assert.deepEqual(
+    offenders,
+    [],
+    `Found raw <Modal> outside LumioModal.tsx (must use LumioModal or SafeBottomSheet): ${offenders.join(', ')}`
+  );
+});
+
+test('Regression: LumioModal enforces SafeAreaProvider, >=48dp Android nav clearance, and in-modal toasts', () => {
+  const src = readMobileFile('src/components/ui/LumioModal.tsx');
+  assert.match(src, /<SafeAreaProvider\b/, 'LumioModal must wrap children in SafeAreaProvider');
+  assert.match(src, /useAndroidSafeInsets\(/, 'LumioModal must read Android safe insets');
+  assert.match(src, /Math\.max\(insets\.bottom,\s*48\)/, 'LumioModal must enforce >=48dp Android bottom clearance');
+  assert.match(src, /subscribeModalToast\(/, 'LumioModal must subscribe to modalToastBus');
+});
+
+test('Regression: modals without internal inset padding pass safeEdges="bottom" on LumioModal', () => {
+  const mustHaveSafeBottom = [
+    'src/components/UpdatePromptModal.tsx',
+    'src/components/browser/DialEditorModal.tsx',
+    'src/components/cinema/CinemaQuickPreviewModal.tsx',
+    'src/screens/DiscoverScreen.tsx',
+  ];
+
+  for (const rel of mustHaveSafeBottom) {
+    const src = readMobileFile(rel);
+    assert.match(
+      src,
+      /<LumioModal[\s\S]*?safeEdges="bottom"/,
+      `${rel} has no internal useAndroidSafeInsets() and must set safeEdges="bottom" on <LumioModal>`
+    );
+  }
+});
+
+test('Regression: modalToastBus delivers to subscribers, ignores blanks, and cleans up on unsubscribe', () => {
+  const received = [];
+  const unsub = subscribeModalToast((msg) => received.push(msg));
+
+  emitModalToast('');
+  emitModalToast('   ');
+  emitModalToast('Queued 4 videos for subtitles');
+  unsub();
+  emitModalToast('Should not arrive after unsubscribe');
+
+  assert.deepEqual(received, ['Queued 4 videos for subtitles']);
+});
+
+test('Regression: App.tsx wires emitModalToast in notify and passes !vaultOpen to every tab screen isActive', () => {
+  const src = readMobileFile('src/App.tsx');
+  assert.match(src, /emitModalToast\(msg\)/, 'App.tsx notify() must emit to modalToastBus so toasts show inside modals');
+
+  const isActiveLines = src
+    .split(/\r?\n/)
+    .map((line, idx) => ({ line: line.trim(), num: idx + 1 }))
+    .filter(({ line }) => /\bisActive=\{/.test(line));
+
+  assert.ok(isActiveLines.length >= 5, `Expected at least 5 tab isActive props in App.tsx, found ${isActiveLines.length}`);
+  for (const { line, num } of isActiveLines) {
+    assert.match(
+      line,
+      /!vaultOpen/,
+      `App.tsx line ${num} isActive prop is missing !vaultOpen guard: ${line}`
+    );
+  }
+});
+
+test('Regression: native Android plugin provides setWebViewsPaused and setImmersiveMode across Dialog windows', () => {
+  const src = readMobileFile('plugins/withNativeAdblock.js');
+
+  assert.match(src, /fun setWebViewsPaused\(paused:\s*Boolean\)/, 'Missing native setWebViewsPaused method');
+  assert.match(src, /v\.onPause\(\)/, 'setWebViewsPaused must call WebView.onPause()');
+  assert.match(src, /v\.onResume\(\)/, 'setWebViewsPaused must call WebView.onResume()');
+
+  assert.match(src, /fun setImmersiveMode\(enabled:\s*Boolean\)/, 'Missing native setImmersiveMode method');
+  assert.match(
+    src,
+    /BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE/,
+    'setImmersiveMode must use transient sticky immersive bars on Android'
+  );
+  assert.match(
+    src,
+    /WindowManagerGlobal/,
+    'Native plugin must traverse WindowManagerGlobal so Modal Dialog windows also enter immersive / pause WebViews'
+  );
+});
+
+test('Regression: browser window.open never emits OPEN_TAB (always BLOCKED_REDIRECT)', () => {
+  for (const enabled of [true, false]) {
+    const script = buildAdblockAndSnifferScript(enabled);
+    const windowOpenMatch = script.match(/window\.open\s*=\s*function[\s\S]*?\n\s*\};/);
+    assert.ok(windowOpenMatch, `Could not locate window.open override in script (adblock=${enabled})`);
+    const body = windowOpenMatch[0];
+    assert.doesNotMatch(
+      body,
+      /['"]OPEN_TAB['"]/,
+      `window.open override (adblock=${enabled}) must NEVER emit OPEN_TAB (causes popup ad tabs on play tap)`
+    );
+    assert.match(
+      body,
+      /['"]BLOCKED_REDIRECT['"]/,
+      `window.open override (adblock=${enabled}) must report BLOCKED_REDIRECT instead`
+    );
+  }
+});
+
+test('Regression: Browser tab switch, backgrounding, unmount, and close kill WebView audio', () => {
+  const browserScreen = readMobileFile('src/screens/BrowserScreen.tsx');
+  assert.match(browserScreen, /nativeBrowserBridge\.setWebViewsPaused\(/, 'BrowserScreen must call native setWebViewsPaused');
+  assert.match(browserScreen, /AppState\.addEventListener\('change'/, 'BrowserScreen must listen to AppState backgrounding');
+  assert.match(browserScreen, /PAUSE_WEBVIEW_MEDIA_JS/, 'BrowserScreen must inject PAUSE_WEBVIEW_MEDIA_JS when inactive');
+  assert.match(browserScreen, /KILL_WEBVIEW_MEDIA_JS/, 'BrowserScreen must inject KILL_WEBVIEW_MEDIA_JS on unmount');
+
+  const webTabView = readMobileFile('src/components/browser/BrowserWebTabView.tsx');
+  assert.match(webTabView, /KILL_WEBVIEW_MEDIA_JS/, 'BrowserWebTabView must kill media on unmount');
+  assert.match(webTabView, /stopLoading\(\)/, 'BrowserWebTabView must call stopLoading() on unmount');
+
+  const navHook = readMobileFile('src/components/browser/useBrowserNavigation.ts');
+  assert.match(navHook, /KILL_WEBVIEW_MEDIA_JS/, 'useBrowserNavigation must kill media on tab close / closeAllTabs');
+  assert.match(navHook, /stopLoading\(\)/, 'useBrowserNavigation must call stopLoading() on tab close / closeAllTabs');
+});
+
+test('Regression: CinemaVideoPlayer enforces immersive fullscreen, portrait detection, and non-absoluteFill safe frame', () => {
+  const player = readMobileFile('src/components/CinemaVideoPlayer.tsx');
+  assert.match(player, /useState\(\(\)\s*=>\s*!isPortraitVideoRequest\(request\)\)/, 'CinemaVideoPlayer must initialize orientation from isPortraitVideoRequest');
+  assert.match(player, /nativeBrowserBridge\.setImmersiveMode\(immersive\)/, 'CinemaVideoPlayer must toggle native immersive mode');
+  assert.match(player, /nativeBrowserBridge\.setImmersiveMode\(false\)/, 'CinemaVideoPlayer must always restore system bars on cleanup');
+
+  const safeFrameBlock = player.match(/<PlayerSafeFrame[\s\S]*?<VideoView/);
+  assert.ok(safeFrameBlock, 'CinemaVideoPlayer must wrap VideoView inside PlayerSafeFrame');
+  assert.doesNotMatch(
+    safeFrameBlock[0],
+    /StyleSheet\.absoluteFill/,
+    'Outer video container inside PlayerSafeFrame must NOT use StyleSheet.absoluteFill (breaks Pixel 10 safe-area padding)'
+  );
+});
+
+test('Regression: Landscape Transcript drawer pads right edge and keeps Sync to video pill above nav bar', () => {
+  const transcript = readMobileFile('src/components/player/PlayerTranscriptPanel.tsx');
+  assert.match(transcript, /paddingRight:\s*Math\.max\(insets\.right/, 'Landscape transcript drawer must apply right safe-area padding');
+  assert.match(transcript, /insets\.bottom/, 'Transcript panel must apply bottom safe-area clearance');
+  assert.match(transcript, /Sync to video/, 'Transcript panel must keep the Sync to video pill');
+});
+
+test('Regression: Vault modal renders visible feedback for bulk actions and ServerNotifications auto-marks seen', () => {
+  const vault = readMobileFile('src/components/VaultVideosModal.tsx');
+  assert.match(vault, /showInModalToast=\{false\}/, 'VaultVideosModal uses its own dock-aware toast pill');
+  assert.match(vault, /vaultToast/, 'VaultVideosModal must render visible in-modal toast feedback');
+
+  const notifs = readMobileFile('src/components/ServerNotificationsModal.tsx');
+  assert.match(notifs, /markServerNotificationsRead|mark.*Read|seen/i, 'ServerNotificationsModal must auto-mark notifications as read when opened');
+});
+
+test('Regression: downloadManager only bundles offline transcripts on completed downloads (including native)', () => {
+  const dm = readMobileFile('src/services/downloadManager.ts');
+  const httpFailBranch = dm.match(/if \(status < 200 \|\| status >= 300\) \{[\s\S]*?return;\s*\}/);
+  assert.ok(httpFailBranch, 'HTTP non-2xx failure branch must exist in downloadManager.ts');
+  assert.doesNotMatch(
+    httpFailBranch[0],
+    /autoBundleTranscriptForItem/,
+    'Failed HTTP downloads must not bundle offline transcripts'
+  );
+  const interruptedBranch = dm.match(/error:\s*'Download interrupted before completion'[\s\S]*?\}\s*\)\s*\.catch/);
+  assert.ok(interruptedBranch, 'Interrupted download failure branch must exist in downloadManager.ts');
+  assert.doesNotMatch(
+    interruptedBranch[0],
+    /autoBundleTranscriptForItem/,
+    'Interrupted failed downloads must not bundle offline transcripts'
+  );
+  const nativeSuccessBranch = dm.match(/if \(snap\.status === 'successful'\) \{[\s\S]*?if \(snap\.status === 'failed'\)/);
+  assert.ok(nativeSuccessBranch, 'Native DownloadManager success branch must exist in downloadManager.ts');
+  assert.match(
+    nativeSuccessBranch[0],
+    /status:\s*'completed'[\s\S]*?autoBundleTranscriptForItem\(item\.id\)/,
+    'Completed native downloads must bundle offline transcripts'
+  );
+});
+
+test('Regression: GenerateSubtitlesSheet and PlayerTranscriptPanel stabilize callbacks and handle SSE eviction', () => {
+  const sheet = readMobileFile('src/components/GenerateSubtitlesSheet.tsx');
+  assert.match(sheet, /onTracksUpdatedRef/, 'GenerateSubtitlesSheet must store onTracksUpdated in a ref to prevent fetch loops');
+  assert.match(sheet, /notificationsVersion/, 'GenerateSubtitlesSheet must subscribe to notificationsVersion');
+  assert.match(sheet, /sawLiveSseJobRef/, 'GenerateSubtitlesSheet must detect SSE job eviction');
+  assert.match(sheet, /effectiveActiveJob/, 'GenerateSubtitlesSheet must gate controls on effectiveActiveJob');
+
+  const panel = readMobileFile('src/components/player/PlayerTranscriptPanel.tsx');
+  assert.match(panel, /onTracksLoaded\?\.\(list\)/, 'PlayerTranscriptPanel.fetchTracks must notify parent via onTracksLoaded');
+  assert.match(panel, /notificationsVersion/, 'PlayerTranscriptPanel must subscribe to notificationsVersion');
+  assert.match(panel, /sawLiveSseJobRef/, 'PlayerTranscriptPanel must detect SSE job eviction');
+});
+
+test('Regression: Browser modals use useAndroidSafeInsets, navigation guards syncScreenAwake & intentional nav, and DetectedVideos pauses WebViews', () => {
+  const browserModalsDir = path.join(SRC_ROOT, 'components', 'browser');
+  for (const file of listTsxFiles(browserModalsDir)) {
+    const text = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(
+      text,
+      /\buseSafeAreaInsets\b/,
+      `${path.relative(MOBILE_ROOT, file)} must use useAndroidSafeInsets instead of raw useSafeAreaInsets`
+    );
+  }
+
+  const nav = readMobileFile('src/components/browser/useBrowserNavigation.ts');
+  assert.match(nav, /closeAllTabs[\s\S]*?p\.syncScreenAwake\(\)/, 'closeAllTabs must syncScreenAwake');
+  assert.match(nav, /closeTab[\s\S]*?p\.syncScreenAwake\(\)/, 'closeTab must syncScreenAwake');
+  assert.match(nav, /toggleDesktopMode[\s\S]*?lastIntentionalNavRef\.current\s*=\s*Date\.now\(\)/, 'toggleDesktopMode must mark intentional navigation');
+  assert.match(nav, /omniboxFocused[\s\S]*?onDismissExtraOverlay/, 'BackHandler must dismiss omnibox and extra overlays');
+
+  const detected = readMobileFile('src/components/browser/DetectedVideosSheet.tsx');
+  assert.match(detected, /nativeBrowserBridge\.setWebViewsPaused\(true\)/, 'DetectedVideosSheet must pause WebViews before launching native player');
+});
+
+test('Regression: Non-admin users never see VPN status, lock suite & Play Next are removed, and main-page Vault Lock remains', () => {
+  const header = readMobileFile('src/components/cinema/CinemaHeader.tsx');
+  assert.match(header, /\{isAdmin \? \([\s\S]*?vpnQuickPill/, 'VPN pill in CinemaHeader must be strictly gated behind isAdmin');
+  assert.match(header, /canVault && onOpenVault/, 'Main-page Vault Lock button must remain in CinemaHeader');
+  assert.match(header, /<UserAvatar\b/, 'CinemaHeader must render UserAvatar');
+
+  const lib = readMobileFile('src/components/cinema/useCinemaLibrary.ts');
+  assert.match(lib, /if \(!isAdmin\) return;/, 'useCinemaLibrary must not poll VPN/admin telemetry for non-admins');
+
+  const settings = readMobileFile('src/components/AccountSettingsModal.tsx');
+  assert.doesNotMatch(settings, /Panic Gesture|App Lock|Recents Blackout|Open Private Vault|Secret Web Vault/i);
+  assert.match(settings, /Shuffle Avatar/, 'AccountSettingsModal must provide Shuffle Avatar');
+  assert.match(settings, /Shared Cache/, 'AccountSettingsModal must display Shared Cache quota info');
+
+  const appSrc = readMobileFile('src/App.tsx');
+  assert.doesNotMatch(appSrc, /AppLockOverlay|securityLock|triggerPanic|setSecureWindow|findNextEpisode/);
+  assert.equal(fs.existsSync(path.join(SRC_ROOT, 'components', 'AppLockOverlay.tsx')), false);
+  assert.equal(fs.existsSync(path.join(SRC_ROOT, 'utils', 'securityLock.ts')), false);
+
+  const player = readMobileFile('src/components/CinemaVideoPlayer.tsx');
+  assert.doesNotMatch(player, /NextEpisodeOverlay|nextCountdown|nextDismissed/);
+});

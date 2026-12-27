@@ -1,0 +1,198 @@
+import React from 'react';
+import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { Check, ChevronLeft, ChevronRight, EyeOff, Pencil, Plus, ShieldCheck, Sparkles, X } from 'lucide-react-native';
+import { BrowserTab } from '../../types';
+import { SpeedDialItem } from '../../utils/browserConfig';
+import { formatBytes } from '../../utils/format';
+import { BrandLogo } from '../BrandLogo';
+import { BookmarkItem } from './browserTypes';
+import { FaviconBadge } from './FaviconBadge';
+import { ntpStyles as styles } from './browserNewTabStyles';
+
+interface BrowserNewTabPageProps {
+  tab: BrowserTab;
+  lifetimeBlocked: number;
+  estimatedDataSavedBytes: number;
+  editingDials: boolean;
+  setEditingDials: React.Dispatch<React.SetStateAction<boolean>>;
+  hasCustomFolders: boolean;
+  folderTabs: string[];
+  selectedFolder: string;
+  setSelectedFolder: (folder: string) => void;
+  visibleSpeedDials: SpeedDialItem[];
+  bookmarks: BookmarkItem[];
+  onOpenShields: () => void;
+  onOpenPrivateTab: () => void;
+  onNavigateTab: (tabId: string, url: string) => void;
+  onRemoveSpeedDial: (id: string) => void;
+  onMoveSpeedDial: (id: string, delta: -1 | 1) => void;
+  onOpenAddDial: () => void;
+}
+
+export const BrowserNewTabPage: React.FC<BrowserNewTabPageProps> = ({
+  tab,
+  lifetimeBlocked,
+  estimatedDataSavedBytes,
+  editingDials,
+  setEditingDials,
+  hasCustomFolders,
+  folderTabs,
+  selectedFolder,
+  setSelectedFolder,
+  visibleSpeedDials,
+  bookmarks,
+  onOpenShields,
+  onOpenPrivateTab,
+  onNavigateTab,
+  onRemoveSpeedDial,
+  onMoveSpeedDial,
+  onOpenAddDial,
+}) => (
+  <ScrollView
+    style={[styles.ntpCanvas, tab.isPrivate && styles.ntpCanvasPrivate]}
+    contentContainerStyle={styles.ntpContent}
+    showsVerticalScrollIndicator={false}
+  >
+    {/* Brand Header Strip with 1-tap Private Tab */}
+    <View style={styles.ntpBrandRow}>
+      <View style={styles.ntpBrandLeft}>
+        <BrandLogo size={28} />
+        <View>
+          <Text style={styles.ntpBrandTitle}>{tab.isPrivate ? 'Lumio Private' : 'Lumio Web'}</Text>
+          <Text style={styles.ntpBrandSub}>
+            {tab.isPrivate ? 'Zero history · Ephemeral session' : 'Ad-shielded · Native video capture'}
+          </Text>
+        </View>
+      </View>
+      {!tab.isPrivate ? (
+        <TouchableOpacity onPress={onOpenPrivateTab} activeOpacity={0.8} style={styles.ntpPrivateChip}>
+          <EyeOff size={13} color="#c4b5fd" />
+          <Text style={styles.ntpPrivateChipText}>Private</Text>
+        </TouchableOpacity>
+      ) : (
+        <View style={[styles.ntpPrivateChip, styles.ntpPrivateChipActive]}>
+          <EyeOff size={13} color="#e9d5ff" />
+          <Text style={[styles.ntpPrivateChipText, { color: '#f3e8ff' }]}>Incognito</Text>
+        </View>
+      )}
+    </View>
+
+    {/* Editorial Telemetry Bento Row */}
+    <View style={styles.ntpBentoRow}>
+      <TouchableOpacity
+        onPress={onOpenShields}
+        activeOpacity={0.82}
+        style={[styles.ntpBentoCard, tab.isPrivate && styles.shieldSlimPillPrivate]}
+      >
+        <View style={styles.ntpBentoTop}>
+          {tab.isPrivate ? <EyeOff size={15} color="#c084fc" /> : <ShieldCheck size={15} color="#38bdf8" />}
+          <Text style={styles.ntpBentoEyebrow}>{tab.isPrivate ? 'PRIVATE SHIELD' : 'AD SHIELD'}</Text>
+        </View>
+        <Text style={styles.ntpBentoValue}>{lifetimeBlocked.toLocaleString()}</Text>
+        <Text style={styles.ntpBentoSub}>Ads &amp; popups blocked</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        onPress={onOpenShields}
+        activeOpacity={0.82}
+        style={[styles.ntpBentoCard, tab.isPrivate && styles.shieldSlimPillPrivate]}
+      >
+        <View style={styles.ntpBentoTop}>
+          <Sparkles size={14} color="#34d399" />
+          <Text style={styles.ntpBentoEyebrow}>DATA SAVED</Text>
+        </View>
+        <Text style={[styles.ntpBentoValue, { color: '#6ee7b7' }]}>{formatBytes(estimatedDataSavedBytes)}</Text>
+        <Text style={styles.ntpBentoSub}>Est. bandwidth saved</Text>
+      </TouchableOpacity>
+    </View>
+
+    <View style={styles.ntpHeaderRow}>
+      <Text style={styles.ntpSectionTitle}>Top Sites</Text>
+      <TouchableOpacity
+        onPress={() => setEditingDials((v) => !v)}
+        style={[styles.ntpActionBtn, editingDials && styles.ntpActionBtnActive]}
+      >
+        {editingDials ? <Check size={12} color="#ffffff" /> : <Pencil size={12} color="#a1a1aa" />}
+        <Text style={[styles.ntpActionText, editingDials && { color: '#ffffff' }]}>
+          {editingDials ? 'Done' : 'Edit'}
+        </Text>
+      </TouchableOpacity>
+    </View>
+
+    {hasCustomFolders && (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.folderPillRow}>
+        {folderTabs.map((fname) => {
+          const active = selectedFolder === fname;
+          return (
+            <TouchableOpacity
+              key={fname}
+              onPress={() => setSelectedFolder(fname)}
+              style={[styles.folderPill, active && styles.folderPillActive]}
+            >
+              <Text style={[styles.folderPillText, active && styles.folderPillTextActive]}>{fname}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    )}
+
+    <View style={styles.dialGrid}>
+      {visibleSpeedDials.map((dial) => (
+        <View key={dial.id} style={styles.dialTileWrap}>
+          <TouchableOpacity
+            style={styles.dialTile}
+            onPress={() => {
+              if (!editingDials) onNavigateTab(tab.id, dial.url);
+            }}
+            onLongPress={() => setEditingDials(true)}
+            activeOpacity={0.8}
+          >
+            <FaviconBadge url={dial.url} label={dial.short} color={dial.color} size={44} radius={15} />
+            <Text style={styles.dialLabel} numberOfLines={1}>{dial.label}</Text>
+          </TouchableOpacity>
+
+          {editingDials && (
+            <>
+              <TouchableOpacity onPress={() => onRemoveSpeedDial(dial.id)} style={styles.dialRemoveBtn} hitSlop={6}>
+                <X size={11} color="#ffffff" />
+              </TouchableOpacity>
+              <View style={styles.dialOrderBar}>
+                <TouchableOpacity onPress={() => onMoveSpeedDial(dial.id, -1)} style={styles.dialOrderBtn} hitSlop={6}>
+                  <ChevronLeft size={12} color="#e4e4e7" />
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => onMoveSpeedDial(dial.id, 1)} style={styles.dialOrderBtn} hitSlop={6}>
+                  <ChevronRight size={12} color="#e4e4e7" />
+                </TouchableOpacity>
+              </View>
+            </>
+          )}
+        </View>
+      ))}
+
+      <View style={styles.dialTileWrap}>
+        <TouchableOpacity style={[styles.dialTile, styles.dialAddTile]} onPress={onOpenAddDial} activeOpacity={0.8}>
+          <View style={[styles.dialAvatar, styles.dialAddAvatar]}>
+            <Plus size={20} color="#e5e7eb" />
+          </View>
+          <Text style={[styles.dialLabel, { color: '#f9fafb' }]} numberOfLines={1}>Add Site</Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+
+    {bookmarks.length > 0 && (
+      <>
+        <Text style={styles.ntpSectionTitle}>Bookmarks</Text>
+        <View style={styles.dialGrid}>
+          {bookmarks.slice(0, 8).map((bm) => (
+            <View key={bm.id} style={styles.dialTileWrap}>
+              <TouchableOpacity style={styles.dialTile} onPress={() => onNavigateTab(tab.id, bm.url)} activeOpacity={0.8}>
+                <FaviconBadge url={bm.url} label={bm.title} color="#27273a" size={44} radius={15} />
+                <Text style={styles.dialLabel} numberOfLines={1}>{bm.title}</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
+        </View>
+      </>
+    )}
+  </ScrollView>
+);

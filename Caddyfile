@@ -1,0 +1,94 @@
+# Production Caddy reverse proxy with automatic Let's Encrypt HTTPS, HTTP/2, and HTTP/3
+# Usage: DOMAIN=app.example.com bash start.sh
+
+(proxy_headers) {
+	header_up X-Real-IP {remote_host}
+	header_up -CF-Connecting-IP
+}
+
+{$DOMAIN::80} {
+	# Standard security headers
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# WebSockets: live transfer telemetry with zero buffering and no compression
+	@ws path /ws/transfers
+	handle @ws {
+		reverse_proxy backend:8000 {
+			import proxy_headers
+			flush_interval -1
+		}
+	}
+
+	# Server-Sent Events: live transfer updates with zero response buffering
+	@sse path /api/media/transfers/stream
+	handle @sse {
+		reverse_proxy backend:8000 {
+			import proxy_headers
+			flush_interval -1
+		}
+	}
+
+	# Direct large uploads (local media & direct-to-Drive): stream unbuffered to backend
+	@upload path /api/media/upload /api/sync/accounts/*/upload
+	handle @upload {
+		reverse_proxy backend:8000 {
+			import proxy_headers
+			flush_interval -1
+		}
+	}
+
+	# Block internal sidecar resolver and Prometheus metrics from public access
+	@blocked path /internal/* /api/metrics
+	handle @blocked {
+		respond 404
+	}
+
+	# Mutating HLS session controls go straight to FastAPI
+	@hls_control {
+		path /api/hls/*
+		not method GET HEAD
+	}
+	handle @hls_control {
+		reverse_proxy backend:8000 {
+			import proxy_headers
+		}
+	}
+
+	# Local video streams, RAM HLS segments, audio tracks, metadata, and Google Drive streams -> Go sidecar with FastAPI failover
+	@streams path /api/media/*/stream /api/media/*/audio/* /api/hls/* /metadata/* /api/sync/accounts/*/files/*/stream
+	handle @streams {
+		reverse_proxy go-streamer:8090 backend:8000 {
+			lb_policy first
+			lb_try_duration 3s
+			lb_retries 1
+			fail_duration 5s
+			max_fails 2
+			import proxy_headers
+			flush_interval -1
+		}
+	}
+
+	# Direct torrent streams -> FastAPI unbuffered (no gzip)
+	@direct_streams path /api/stream/*
+	handle @direct_streams {
+		reverse_proxy backend:8000 {
+			import proxy_headers
+			flush_interval -1
+		}
+	}
+
+	# All API and SPA routes
+	handle {
+		encode gzip
+		reverse_proxy backend:8000 {
+			import proxy_headers
+		}
+	}
+}

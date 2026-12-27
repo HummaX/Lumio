@@ -145,6 +145,7 @@ jobs:
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Lumio-Android.apk --clobber
+            gh release delete-asset "$TAG" CloudCinema-Android.apk --yes >/dev/null 2>&1 || true
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
           else
             gh release create "$TAG" Lumio-Android.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest

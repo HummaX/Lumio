@@ -26,7 +26,7 @@ export interface AppUpdateStatus {
 }
 
 const SAFE_GITHUB_URL_RE =
-  /^https:\/\/(?:github\.com\/HummaX\/(?:lumio|driveConnector)\/|objects\.githubusercontent\.com\/|release-assets\.githubusercontent\.com\/)/i;
+  /^https:\/\/(?:github\.com\/HummaX\/lumio\/|objects\.githubusercontent\.com\/|release-assets\.githubusercontent\.com\/)/i;
 
 function extractRemoteCommit(data: GitHubReleasePayload): string {
   const searchBlob = `${data.body || ''} ${data.name || ''} ${data.tag_name || ''}`;
@@ -63,14 +63,15 @@ export function parseReleaseUpdateStatus(
   localCommitInput: string,
   localVersionInput: string
 ): AppUpdateStatus {
-  const apkAsset = (data.assets || []).find((a) =>
-    (a.name || '').toLowerCase().endsWith('.apk')
-  );
+  const assets = data.assets || [];
+  const apkAsset =
+    assets.find((a) => /^lumio.*\.apk$/i.test((a.name || '').trim())) ||
+    assets.find((a) => (a.name || '').toLowerCase().endsWith('.apk'));
   const rawDownloadUrl = apkAsset?.browser_download_url || data.html_url || null;
   const isSafeGithubUrl = Boolean(rawDownloadUrl && SAFE_GITHUB_URL_RE.test(rawDownloadUrl));
   const downloadUrl = isSafeGithubUrl
     ? rawDownloadUrl
-    : 'https://github.com/HummaX/lumio/releases/tag/android-latest';
+    : 'https://github.com/HummaX/Lumio/releases/tag/android-latest';
 
   const remoteCommit = extractRemoteCommit(data);
   const localCommit = String(localCommitInput || '').slice(0, 7).toLowerCase();

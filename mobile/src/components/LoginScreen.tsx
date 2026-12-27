@@ -34,7 +34,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [focusedField, setFocusedField] = useState<'username' | 'password' | 'server' | null>(null);
-  const [serverOpen, setServerOpen] = useState(false);
+  const [serverOpen, setServerOpen] = useState(() => !getServerUrl());
   const [serverInput, setServerInput] = useState(() => getServerUrl());
   const passwordInputRef = useRef<TextInput>(null);
   const floatAnim = useRef(new Animated.Value(0)).current;
@@ -52,6 +52,12 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
 
   const handleSubmit = async () => {
     const cleanUser = username.trim();
+    const cleanServer = (serverInput.trim() || getServerUrl()).trim();
+    if (!cleanServer) {
+      setServerOpen(true);
+      setErrorMsg('Enter your Lumio server URL (e.g. https://app.yourdomain.com) first.');
+      return;
+    }
     if (!cleanUser || !password) {
       setErrorMsg('Enter both your username and password.');
       return;
@@ -59,8 +65,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onSuccess }) => {
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const cleanServer = serverInput.trim();
-      if (cleanServer && cleanServer !== getServerUrl()) {
+      if (cleanServer !== getServerUrl()) {
         await setServerUrl(cleanServer);
       }
       const user = await api.login(cleanUser, password);

@@ -10,20 +10,19 @@ export type { AppUpdateStatus, GitHubReleaseAsset, GitHubReleasePayload };
 export { parseReleaseUpdateStatus };
 
 const RELEASE_ENDPOINTS = [
-  'https://api.github.com/repos/HummaX/lumio/releases/tags/android-latest',
-  'https://api.github.com/repos/HummaX/driveConnector/releases/tags/android-latest',
+  'https://api.github.com/repos/HummaX/Lumio/releases/tags/android-latest',
+  'https://api.github.com/repos/HummaX/Lumio/releases/latest',
 ];
 
 export async function checkForAppUpdate(): Promise<AppUpdateStatus> {
   let lastError: Error | null = null;
   for (const endpoint of RELEASE_ENDPOINTS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {
       const resp = await fetch(endpoint, {
         headers: {
           Accept: 'application/vnd.github+json',
-          'Cache-Control': 'no-cache',
         },
         signal: controller.signal,
       });

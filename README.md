@@ -17,6 +17,9 @@
   </a>
   <img src="https://img.shields.io/badge/Self--Hosted-Docker_Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker Compose" />
   <img src="https://img.shields.io/badge/Streaming-Go_32MB_Sidecar-00ADD8?style=for-the-badge&logo=go&logoColor=white" alt="Go Streamer" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-22c55e?style=for-the-badge" alt="MIT License" />
+  </a>
 </p>
 
 <p>
@@ -234,5 +237,5 @@ Lumio automatically restores your **JWT signing key**, **users**, **HTTPS domain
 ---
 
 <div align="center">
-  <sub>Made for fast, private, ad-free streaming everywhere — Web & Android.</sub>
+  <sub>Made for fast, private, ad-free streaming everywhere — Web & Android. • <a href="CONTRIBUTING.md">Contributing</a> • <a href="CODE_OF_CONDUCT.md">Code of Conduct</a> • <a href="SECURITY.md">Security</a> • <a href="LICENSE">MIT License</a></sub>
 </div>

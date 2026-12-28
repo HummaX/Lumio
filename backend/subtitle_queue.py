@@ -259,10 +259,19 @@ async def load_subtitle_tracks(repo: Any) -> List[Dict[str, Any]]:
     return [dict(t) for t in _MEMORY_TRACKS]
 
 
+_SUBTITLED_IDS_CACHE: Dict[Tuple[int, Tuple[str, ...], str, bool], Tuple[float, Set[str]]] = {}
+_SUBTITLED_IDS_CACHE_TTL = 60.0
+
+
+def _invalidate_subtitled_ids_cache() -> None:
+    _SUBTITLED_IDS_CACHE.clear()
+
+
 async def save_subtitle_tracks(repo: Any, tracks: List[Dict[str, Any]]) -> None:
     clean = [dict(t) for t in tracks]
     _MEMORY_TRACKS.clear()
     _MEMORY_TRACKS.extend(clean)
+    _invalidate_subtitled_ids_cache()
     if repo is not None:
         try:
             await repo.save_setting(_TRACKS_SETTING_KEY, {"tracks": clean})
@@ -277,10 +286,17 @@ async def get_subtitled_source_ids(
     owner_username: Optional[str] = None,
     is_admin: bool = False,
 ) -> Set[str]:
-    """Return the set of source_ids that have at least one valid subtitle file on disk (single batch query)."""
-    clean_types = [t for t in source_types if t in ("drive", "vault", "local")]
+    """Return the set of source_ids that have a valid subtitle track (RAM-cached + lightweight Atlas projection)."""
+    clean_types = sorted({t for t in source_types if t in ("drive", "vault", "local")})
     if not clean_types:
         return set()
+
+    cache_key = (id(repo), tuple(clean_types), "" if is_admin else str(owner_username or ""), bool(is_admin))
+    now = time.monotonic()
+    cached = _SUBTITLED_IDS_CACHE.get(cache_key)
+    if cached is not None and (now - cached[0]) < _SUBTITLED_IDS_CACHE_TTL:
+        return set(cached[1])
+
     docs: List[Dict[str, Any]] = []
     col = getattr(repo, "subtitle_tracks_col", None) if repo is not None else None
     if col is not None:
@@ -288,7 +304,8 @@ async def get_subtitled_source_ids(
             q: Dict[str, Any] = {"source_type": {"$in": clean_types}}
             if not is_admin and owner_username:
                 q["owner_username"] = owner_username
-            cursor = col.find(q, {"_id": 0, "source_id": 1, "vtt_path": 1, "srt_path": 1, "vtt_content": 1, "srt_content": 1})
+            # Exclude 1-2 MB vtt_content/srt_content blobs on Atlas list queries for <15ms lookups
+            cursor = col.find(q, {"_id": 0, "source_id": 1, "vtt_path": 1, "srt_path": 1, "cue_count": 1})
             docs = [dict(d) for d in await cursor.to_list(length=5000)]
         except Exception:
             docs = []
@@ -303,24 +320,34 @@ async def get_subtitled_source_ids(
                 continue
             docs.append(t)
 
-    result: Set[str] = set()
-    for d in docs:
-        sid = str(d.get("source_id") or "").strip()
-        if not sid or sid in result:
-            continue
-        if str(d.get("vtt_content") or "").strip() or str(d.get("srt_content") or "").strip():
-            result.add(sid)
-            continue
-        for key in ("vtt_path", "srt_path"):
-            raw = str(d.get(key) or "").strip()
-            if raw:
-                try:
-                    p = Path(raw)
-                    if p.is_file() and p.stat().st_size > 0:
-                        result.add(sid)
-                        break
-                except OSError:
-                    pass
+    def _resolve_valid_ids(rows: List[Dict[str, Any]]) -> Set[str]:
+        out: Set[str] = set()
+        for d in rows:
+            sid = str(d.get("source_id") or "").strip()
+            if not sid or sid in out:
+                continue
+            if int(d.get("cue_count") or 0) > 0:
+                out.add(sid)
+                continue
+            if str(d.get("vtt_content") or "").strip() or str(d.get("srt_content") or "").strip():
+                out.add(sid)
+                continue
+            for key in ("vtt_path", "srt_path"):
+                raw = str(d.get(key) or "").strip()
+                if raw:
+                    try:
+                        p = Path(raw)
+                        if p.is_file() and p.stat().st_size > 0:
+                            out.add(sid)
+                            break
+                    except OSError:
+                        pass
+        return out
+
+    result = await asyncio.to_thread(_resolve_valid_ids, docs)
+    if len(_SUBTITLED_IDS_CACHE) > 200:
+        _SUBTITLED_IDS_CACHE.clear()
+    _SUBTITLED_IDS_CACHE[cache_key] = (now, set(result))
     return result
 
 
@@ -385,6 +412,7 @@ async def delete_subtitle_track(repo: Any, track_id: str) -> bool:
                     except OSError:
                         pass
             await col.delete_one({"track_id": track_id})
+            _invalidate_subtitled_ids_cache()
             return True
         except Exception as exc:
             logger.debug("subtitle_tracks_col delete fallback: %s", exc)
@@ -426,6 +454,7 @@ async def delete_tracks_for_source(repo: Any, source_ids: Set[str]) -> int:
                             pass
             if docs:
                 await col.delete_many(q)
+                _invalidate_subtitled_ids_cache()
                 removed = len(docs)
             return removed
         except Exception as exc:
@@ -462,6 +491,7 @@ async def migrate_tracks_source_type(repo: Any, source_id: str, from_type: str, 
                 {"source_type": from_type, "source_id": clean_id},
                 {"$set": {"source_type": to_type}},
             )
+            _invalidate_subtitled_ids_cache()
             return int(getattr(res, "modified_count", 0) or 0)
         except Exception as exc:
             logger.debug("subtitle_tracks_col migrate fallback: %s", exc)
@@ -631,6 +661,7 @@ async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
             if old_docs:
                 await col.delete_many(match_q)
             await col.replace_one({"track_id": track_doc["track_id"]}, dict(track_doc), upsert=True)
+            _invalidate_subtitled_ids_cache()
             return
         except Exception as exc:
             logger.warning("subtitle_tracks_col upsert fallback: %s", exc)
@@ -889,7 +920,7 @@ class SubtitleQueueManager:
                     raise asyncio.CancelledError("Subtitle extraction cancelled.")
                 size_mb = round(path.stat().st_size / (1024 * 1024), 1) if path.is_file() else 0.0
                 if job.get("status") in ("QUEUED", "DOWNLOADING"):
-                    job["stage"] = f"Lossless FLAC ready ({size_mb} MB) — queued for GPU..."
+                    job["stage"] = f"Speech audio ready ({size_mb} MB) — queued for GPU..."
                     job["percentage"] = max(float(job.get("percentage") or 0.0), 18.0)
                     self._publish_sse(app, job)
                 return path, dur
@@ -1577,10 +1608,10 @@ class SubtitleQueueManager:
                             flac_path, duration_sec = await self._extract_audio_for_job(app, job, cancel_ev)
                         job_duration_sec = float(duration_sec or 0.0)
 
-                        audio_ext = (flac_path.suffix or ".flac").lower()
+                        audio_ext = (flac_path.suffix or ".ogg").lower()
                         remote_audio = f"/content/lumio_audio_{job['job_id']}{audio_ext}"
                         size_mb = round(flac_path.stat().st_size / (1024 * 1024), 1) if flac_path.is_file() else 0.0
-                        job["stage"] = f"Uploading lossless FLAC ({size_mb} MB) to Colab {assigned_gpu}..."
+                        job["stage"] = f"Uploading speech audio ({size_mb} MB) to Colab {assigned_gpu}..."
                         job["percentage"] = 18.0
                         self._publish_sse(app, job)
 

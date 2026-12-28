@@ -929,6 +929,12 @@ html[data-theme="light"] .dc-vault-command {
   background: rgba(15, 18, 28, 0.72);
   border: 1px solid rgba(167, 139, 250, 0.14);
   box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.75);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 340px;
+}
+.cinema-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
 }
 .dc-vault-card-frame:hover {
   border-color: rgba(167, 139, 250, 0.38);

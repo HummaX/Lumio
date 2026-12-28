@@ -919,6 +919,9 @@ async def init_db():
                 await videos_col.create_index("owner_username")
                 await videos_col.create_index([("owner_username", 1), ("status", 1)])
                 await videos_col.create_index([("owner_username", 1), ("created_at", -1)])
+                await videos_col.create_index([("owner_username", 1), ("is_hidden", 1), ("created_at", -1)])
+                await videos_col.create_index([("is_hidden", 1), ("created_at", -1)])
+                await videos_col.create_index("drive_file_id")
                 users_col = db["users"]
                 await users_col.create_index("username", unique=True)
 
@@ -932,6 +935,7 @@ async def init_db():
                 sub_col = db["subtitle_tracks"]
                 await sub_col.create_index("track_id", unique=True)
                 await sub_col.create_index([("source_type", 1), ("source_id", 1), ("owner_username", 1)])
+                await sub_col.create_index([("source_type", 1), ("owner_username", 1), ("source_id", 1)])
 
                 usage_col = db["colab_usage_logs"]
                 await usage_col.create_index([("timestamp", -1)])

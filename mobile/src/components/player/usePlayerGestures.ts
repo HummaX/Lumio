@@ -124,6 +124,7 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
       const upperBound = p.displayDuration > 0 ? p.displayDuration : 99999;
       const clamped = Math.max(0, Math.min(upperBound, targetSeconds));
       const activeSid = p.hlsSessionIdRef.current;
+      p.seekSettleUntilRef.current = Date.now() + 2500;
       if (activeSid) {
         const localPos = clamped - p.streamOffsetSec;
         if (localPos >= 0 && p.duration > 0 && localPos <= p.duration - 2) {
@@ -148,7 +149,7 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
           });
         return;
       }
-      p.seekSettleUntilRef.current = Date.now() + 600;
+      p.seekSettleUntilRef.current = Date.now() + 2500;
       p.displayTimeRef.current = clamped;
       p.lastUiTimeCommitRef.current = Date.now();
       p.setCurrentTime(clamped);

@@ -130,6 +130,21 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const playStartRef = useRef<number>(Date.now());
   const startupReportedRef = useRef(false);
   const rebufferCountRef = useRef(0);
+  const rebufferTimerRef = useRef<number | null>(null);
+  const lastRebufferReportRef = useRef(0);
+
+  useEffect(() => {
+    playStartRef.current = Date.now();
+    startupReportedRef.current = false;
+    rebufferCountRef.current = 0;
+    lastRebufferReportRef.current = 0;
+    return () => {
+      if (rebufferTimerRef.current !== null) {
+        window.clearTimeout(rebufferTimerRef.current);
+        rebufferTimerRef.current = null;
+      }
+    };
+  }, [video.video_id, retryNonce]);
 
   const signedUrlsRef = useRef<SignedMediaUrls | null>(null);
   const signedReadyRef = useRef(false);
@@ -265,7 +280,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     playbackModeRef: hlsState.playbackModeRef, playbackRateRef, durationRef, resumeAppliedRef,
     hlsFallbackAttemptedRef: hlsState.hlsFallbackAttemptedRef, pendingDirectSeekRef: hlsState.pendingDirectSeekRef,
     hlsSeekTimerRef: hlsState.hlsSeekTimerRef, hlsOffsetRef: hlsState.hlsOffsetRef, hlsDurationRef: hlsState.hlsDurationRef,
-    progressStateRef, startupReportedRef, rebufferCountRef, playStartRef, onNotifyRef,
+    progressStateRef, startupReportedRef, rebufferCountRef, rebufferTimerRef, lastRebufferReportRef, playStartRef, onNotifyRef,
     getAbsoluteTime: hlsState.getAbsoluteTime, startHlsPlayback: hlsState.startHlsPlayback,
     syncCompanionAudio: controls.syncCompanionAudio, persistProgress: mediaData.persistProgress,
     setIsBuffering, setIsPlaying, setHasPlayedOnce, setPlaybackError, setCurrentTime, setDuration, setBufferedPct,

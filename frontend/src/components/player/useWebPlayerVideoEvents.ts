@@ -24,6 +24,8 @@ interface UseWebPlayerVideoEventsParams {
   progressStateRef: React.MutableRefObject<PlayerProgressSnapshot>;
   startupReportedRef: React.MutableRefObject<boolean>;
   rebufferCountRef: React.MutableRefObject<number>;
+  rebufferTimerRef: React.MutableRefObject<number | null>;
+  lastRebufferReportRef: React.MutableRefObject<number>;
   playStartRef: React.MutableRefObject<number>;
   onNotifyRef: React.MutableRefObject<((message: string, type?: 'info' | 'success' | 'error') => void) | undefined>;
   getAbsoluteTime: () => number;
@@ -128,6 +130,10 @@ export function buildWebPlayerVideoEvents(p: UseWebPlayerVideoEventsParams) {
     },
 
     onPlaying: () => {
+      if (p.rebufferTimerRef.current !== null) {
+        window.clearTimeout(p.rebufferTimerRef.current);
+        p.rebufferTimerRef.current = null;
+      }
       p.setIsBuffering(false);
       p.setHasPlayedOnce(true);
       p.syncCompanionAudio(0.35);
@@ -146,6 +152,10 @@ export function buildWebPlayerVideoEvents(p: UseWebPlayerVideoEventsParams) {
     },
 
     onPause: () => {
+      if (p.rebufferTimerRef.current !== null) {
+        window.clearTimeout(p.rebufferTimerRef.current);
+        p.rebufferTimerRef.current = null;
+      }
       p.setIsPlaying(false);
       p.setIsBuffering(false);
       p.syncCompanionAudio();
@@ -155,7 +165,17 @@ export function buildWebPlayerVideoEvents(p: UseWebPlayerVideoEventsParams) {
     onWaiting: () => {
       p.setIsBuffering(true);
       p.audioRef.current?.pause();
-      if (p.startupReportedRef.current) {
+      const vid = p.videoRef.current;
+      if (!p.startupReportedRef.current || !vid || vid.seeking || vid.paused) return;
+      if (Number.isFinite(vid.duration) && vid.duration > 0 && vid.currentTime >= vid.duration - 1.5) return;
+      if (p.rebufferTimerRef.current !== null) window.clearTimeout(p.rebufferTimerRef.current);
+      p.rebufferTimerRef.current = window.setTimeout(() => {
+        p.rebufferTimerRef.current = null;
+        const curVid = p.videoRef.current;
+        if (!curVid || curVid.seeking || curVid.paused || curVid.readyState >= 3) return;
+        const now = Date.now();
+        if (now - p.lastRebufferReportRef.current < 5000) return;
+        p.lastRebufferReportRef.current = now;
         p.rebufferCountRef.current += 1;
         api
           .reportPlaybackTelemetry({
@@ -165,10 +185,16 @@ export function buildWebPlayerVideoEvents(p: UseWebPlayerVideoEventsParams) {
             platform: 'web',
           })
           .catch(() => {});
-      }
+      }, 600);
     },
 
-    onCanPlay: () => p.setIsBuffering(false),
+    onCanPlay: () => {
+      if (p.rebufferTimerRef.current !== null) {
+        window.clearTimeout(p.rebufferTimerRef.current);
+        p.rebufferTimerRef.current = null;
+      }
+      p.setIsBuffering(false);
+    },
 
     onTimeUpdate: () => {
       const vid = p.videoRef.current;

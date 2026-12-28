@@ -65,6 +65,160 @@ const VAULT_SORT_OPTIONS: Array<{ id: VaultSort; label: string }> = [
   { id: 'smallest', label: 'Smallest' },
 ];
 
+interface VaultClipCardProps {
+  item: VideoItem;
+  serverBase: string;
+  authToken: string | null;
+  isOffline: boolean;
+  selectMode: boolean;
+  isSelected: boolean;
+  onPress: (item: VideoItem) => void;
+  onLongPress: (item: VideoItem) => void;
+  onToggleFavorite: (item: VideoItem) => void;
+  onOpenMenu: (item: VideoItem) => void;
+}
+
+const VaultClipCard: React.FC<VaultClipCardProps> = React.memo(
+  ({
+    item,
+    serverBase,
+    authToken,
+    isOffline,
+    selectMode,
+    isSelected,
+    onPress,
+    onLongPress,
+    onToggleFavorite,
+    onOpenMenu,
+  }) => {
+    const rawPoster = item.poster_url || `/metadata/${item.video_id}/poster.jpg`;
+    const posterUri = resolveAbsoluteUrl(serverBase, rawPoster);
+    const posterSource = posterUri
+      ? {
+          uri: posterUri,
+          headers:
+            authToken && posterUri.startsWith(serverBase)
+              ? { Authorization: `Bearer ${authToken}` }
+              : undefined,
+        }
+      : null;
+    const isDownloading = item.status === 'DOWNLOADING' || item.status === 'PROCESSING';
+    const isDriveBacked = item.source === 'GDRIVE';
+    const durSecs = Number(item.duration_seconds || 0);
+    const posSecs = Number(item.last_position_seconds || 0);
+    const watchPct = durSecs > 0 && posSecs > 5 ? Math.min(100, Math.round((posSecs / durSecs) * 100)) : 0;
+    const durText = formatDuration(durSecs);
+
+    return (
+      <TouchableOpacity
+        activeOpacity={0.88}
+        onPress={() => onPress(item)}
+        onLongPress={() => onLongPress(item)}
+        style={[styles.card, isSelected && styles.cardSelected]}
+      >
+        {posterSource ? (
+          <Image
+            source={posterSource}
+            style={styles.posterImg}
+            contentFit="cover"
+            cachePolicy="memory"
+            transition={150}
+          />
+        ) : (
+          <View style={styles.posterFallback}>
+            <Film size={26} color="#64748b" />
+          </View>
+        )}
+
+        <LinearFade colors={CARD_TOP_SCRIM} style={CARD_TOP_SCRIM_STYLE} />
+        <LinearFade colors={CARD_BOTTOM_SCRIM} style={CARD_BOTTOM_SCRIM_STYLE} />
+
+        {/* Top Row */}
+        <View style={styles.cardTopRow}>
+          <View style={styles.cardTopLeft}>
+            {isOffline ? (
+              <View style={styles.offlineBadge}>
+                <Text style={styles.offlineBadgeText}>OFFLINE</Text>
+              </View>
+            ) : isDownloading ? (
+              <View style={styles.statusBadge}>
+                <Text style={styles.statusBadgeText}>SAVING</Text>
+              </View>
+            ) : item.resolution_tag ? (
+              <View style={styles.resBadge}>
+                <Text style={styles.resBadgeText}>{item.resolution_tag}</Text>
+              </View>
+            ) : null}
+            {item.has_subtitles ? (
+              <View style={styles.ccBadge}>
+                <Captions size={9.5} color="#f5f3ff" />
+                <Text style={styles.ccBadgeText}>CC</Text>
+              </View>
+            ) : null}
+            {isDriveBacked ? (
+              <View style={styles.driveBadge}>
+                <Cloud size={9.5} color="#d1fae5" />
+              </View>
+            ) : null}
+          </View>
+
+          <View style={styles.cardTopRight}>
+            {selectMode ? (
+              <View style={[styles.selectCircle, isSelected && styles.selectCircleActive]}>
+                {isSelected && <Check size={12} color="#090a0c" strokeWidth={3} />}
+              </View>
+            ) : (
+              <>
+                <TouchableOpacity
+                  onPress={() => onToggleFavorite(item)}
+                  hitSlop={6}
+                  style={[styles.cardIconBtn, item.is_favorite && styles.cardIconBtnFav]}
+                >
+                  <Heart
+                    size={12.5}
+                    color={item.is_favorite ? '#fb7185' : '#f8fafc'}
+                    fill={item.is_favorite ? '#fb7185' : 'none'}
+                  />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => onOpenMenu(item)}
+                  hitSlop={6}
+                  style={styles.cardIconBtn}
+                >
+                  <MoreVertical size={13} color="#f8fafc" />
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+
+        {/* Bottom Metadata */}
+        <View style={styles.cardBottom}>
+          <Text numberOfLines={2} style={styles.cardTitle}>
+            {formatDisplayTitle(item.title)}
+          </Text>
+          <View style={styles.cardMetaRow}>
+            <Text numberOfLines={1} style={styles.cardMeta}>
+              {formatBytes(item.file_size_bytes)}
+            </Text>
+            {durText ? (
+              <View style={styles.durPill}>
+                <Text style={styles.durPillText}>{durText}</Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+
+        {watchPct > 0 && (
+          <View style={styles.cardProgressTrack}>
+            <View style={[styles.cardProgressFill, { width: `${watchPct}%` }]} />
+          </View>
+        )}
+      </TouchableOpacity>
+    );
+  }
+);
+
 interface VaultVideosModalProps {
   visible: boolean;
   onClose: () => void;
@@ -383,6 +537,23 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
     [showVaultNotice]
   );
 
+  const handleCardPress = useCallback(
+    (item: VideoItem) => {
+      if (selectMode) toggleSelectId(item.video_id);
+      else playVaultVideo(item);
+    },
+    [selectMode, toggleSelectId, playVaultVideo]
+  );
+
+  const handleCardLongPress = useCallback(
+    (item: VideoItem) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      if (selectMode) toggleSelectId(item.video_id);
+      else setActionItem(item);
+    },
+    [selectMode, toggleSelectId]
+  );
+
   if (!visible) return null;
 
   const showSearchBar = searchOpen || search.length > 0;
@@ -667,141 +838,20 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                 </Text>
               </View>
             }
-            renderItem={({ item }) => {
-              const rawPoster = item.poster_url || `/metadata/${item.video_id}/poster.jpg`;
-              const posterUri = resolveAbsoluteUrl(serverBase, rawPoster);
-              const posterSource = posterUri
-                ? {
-                    uri: posterUri,
-                    headers:
-                      authToken && posterUri.startsWith(serverBase)
-                        ? { Authorization: `Bearer ${authToken}` }
-                        : undefined,
-                  }
-                : null;
-              const isOffline = offlineVideoIds.has(item.video_id);
-              const isDownloading = item.status === 'DOWNLOADING' || item.status === 'PROCESSING';
-              const isDriveBacked = item.source === 'GDRIVE';
-              const durSecs = Number(item.duration_seconds || 0);
-              const posSecs = Number(item.last_position_seconds || 0);
-              const watchPct = durSecs > 0 && posSecs > 5 ? Math.min(100, Math.round((posSecs / durSecs) * 100)) : 0;
-              const durText = formatDuration(durSecs);
-              const isSelected = selectedIds.has(item.video_id);
-              return (
-                <TouchableOpacity
-                  activeOpacity={0.88}
-                  onPress={() => {
-                    if (selectMode) toggleSelectId(item.video_id);
-                    else playVaultVideo(item);
-                  }}
-                  onLongPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                    if (selectMode) toggleSelectId(item.video_id);
-                    else setActionItem(item);
-                  }}
-                  style={[styles.card, isSelected && styles.cardSelected]}
-                >
-                  {posterSource ? (
-                    <Image
-                      source={posterSource}
-                      style={styles.posterImg}
-                      contentFit="cover"
-                      cachePolicy="memory"
-                      transition={150}
-                    />
-                  ) : (
-                    <View style={styles.posterFallback}>
-                      <Film size={26} color="#64748b" />
-                    </View>
-                  )}
-
-                  <LinearFade colors={CARD_TOP_SCRIM} style={CARD_TOP_SCRIM_STYLE} />
-                  <LinearFade colors={CARD_BOTTOM_SCRIM} style={CARD_BOTTOM_SCRIM_STYLE} />
-
-                  {/* Top Row */}
-                  <View style={styles.cardTopRow}>
-                    <View style={styles.cardTopLeft}>
-                      {isOffline ? (
-                        <View style={styles.offlineBadge}>
-                          <Text style={styles.offlineBadgeText}>OFFLINE</Text>
-                        </View>
-                      ) : isDownloading ? (
-                        <View style={styles.statusBadge}>
-                          <Text style={styles.statusBadgeText}>SAVING</Text>
-                        </View>
-                      ) : item.resolution_tag ? (
-                        <View style={styles.resBadge}>
-                          <Text style={styles.resBadgeText}>{item.resolution_tag}</Text>
-                        </View>
-                      ) : null}
-                      {item.has_subtitles ? (
-                        <View style={styles.ccBadge}>
-                          <Captions size={9.5} color="#f5f3ff" />
-                          <Text style={styles.ccBadgeText}>CC</Text>
-                        </View>
-                      ) : null}
-                      {isDriveBacked ? (
-                        <View style={styles.driveBadge}>
-                          <Cloud size={9.5} color="#d1fae5" />
-                        </View>
-                      ) : null}
-                    </View>
-
-                    <View style={styles.cardTopRight}>
-                      {selectMode ? (
-                        <View style={[styles.selectCircle, isSelected && styles.selectCircleActive]}>
-                          {isSelected && <Check size={12} color="#090a0c" strokeWidth={3} />}
-                        </View>
-                      ) : (
-                        <>
-                          <TouchableOpacity
-                            onPress={() => handleToggleFavorite(item)}
-                            hitSlop={6}
-                            style={[styles.cardIconBtn, item.is_favorite && styles.cardIconBtnFav]}
-                          >
-                            <Heart
-                              size={12.5}
-                              color={item.is_favorite ? '#fb7185' : '#f8fafc'}
-                              fill={item.is_favorite ? '#fb7185' : 'none'}
-                            />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            onPress={() => setActionItem(item)}
-                            hitSlop={6}
-                            style={styles.cardIconBtn}
-                          >
-                            <MoreVertical size={13} color="#f8fafc" />
-                          </TouchableOpacity>
-                        </>
-                      )}
-                    </View>
-                  </View>
-
-                  {/* Bottom Metadata */}
-                  <View style={styles.cardBottom}>
-                    <Text numberOfLines={2} style={styles.cardTitle}>
-                      {formatDisplayTitle(item.title)}
-                    </Text>
-                    <View style={styles.cardMetaRow}>
-                      <Text numberOfLines={1} style={styles.cardMeta}>
-                        {formatBytes(item.file_size_bytes)}
-                      </Text>
-                      {durText ? (
-                        <View style={styles.durPill}>
-                          <Text style={styles.durPillText}>{durText}</Text>
-                        </View>
-                      ) : null}
-                    </View>
-                  </View>
-
-                  {watchPct > 0 && (
-                    <View style={styles.cardProgressTrack}>
-                      <View style={[styles.cardProgressFill, { width: `${watchPct}%` }]} />
-                    </View>
-                  )}
-                </TouchableOpacity>
-              );
-            }}
+            renderItem={({ item }) => (
+              <VaultClipCard
+                item={item}
+                serverBase={serverBase}
+                authToken={authToken}
+                isOffline={offlineVideoIds.has(item.video_id)}
+                selectMode={selectMode}
+                isSelected={selectedIds.has(item.video_id)}
+                onPress={handleCardPress}
+                onLongPress={handleCardLongPress}
+                onToggleFavorite={handleToggleFavorite}
+                onOpenMenu={setActionItem}
+              />
+            )}
           />
         )}
 

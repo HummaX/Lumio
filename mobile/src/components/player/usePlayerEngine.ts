@@ -192,13 +192,19 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
     return p.resolvedUri;
   }, [p.resolvedUri, p.request?.headers]);
 
+  useEffect(() => {
+    if (p.resolvedUri && !p.startupReportedRef.current) {
+      p.playStartRef.current = Date.now();
+    }
+  }, [p.resolvedUri]);
+
   const player = useVideoPlayer(videoSource, (inst) => {
     inst.loop = false;
     inst.timeUpdateEventInterval = 0.25;
     try {
       inst.bufferOptions = {
         preferredForwardBufferDuration: 60,
-        minBufferForPlayback: 1.5,
+        minBufferForPlayback: 1.0,
         maxBufferBytes: 64 * 1024 * 1024,
         prioritizeTimeOverSizeThreshold: false,
       };
@@ -230,6 +236,7 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
       if (p.pendingSeekRef.current !== null && !p.hlsSessionIdRef.current) {
         const target = p.pendingSeekRef.current;
         p.pendingSeekRef.current = null;
+        p.seekSettleUntilRef.current = Date.now() + 2500;
         try {
           player.currentTime = target;
         } catch {}
@@ -283,19 +290,24 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
             p.lastBannerKeyRef.current = '';
             p.setHudBanner(null);
           }
-          // Only report genuine mid-playback stalls (not instant seeks/scrubs or <450ms ticks)
+          // Only report genuine mid-playback stalls (not seeks, scrubs, pauses, auto-resume, or EOF)
           const now = Date.now();
           const isUserSeeking =
             p.isScrubbingRef.current ||
             p.gestureModeRef.current.mode !== 'none' ||
             now < p.seekSettleUntilRef.current;
           const activeReq = p.requestRef.current;
+          const dur = Number(player.duration || 0);
+          const cur = Number(player.currentTime || 0);
+          const nearEnd = dur > 0 && cur >= dur - 1.5;
           if (
             activeReq?.videoId &&
             p.startupReportedRef.current &&
+            player.playing &&
             !isUserSeeking &&
+            !nearEnd &&
             now - lastRebufferReportRef.current >= 5000 &&
-            now - loadingStartedAt >= 180
+            now - loadingStartedAt >= 400
           ) {
             lastRebufferReportRef.current = now;
             api

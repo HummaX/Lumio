@@ -32,7 +32,7 @@ const (
 	defaultBackendURL     = "http://backend:8000"
 	defaultStorageDir     = "/mnt/storage"
 	defaultHLSRamDir      = "/mnt/hls-ram"
-	defaultStreamBurst    = 4 * 1024 * 1024
+	defaultStreamBurst    = 32 * 1024 * 1024
 	defaultCacheTTLVideo       = 15 * time.Second
 	defaultCacheTTLMeta        = 30 * time.Second
 	maxResolveCacheSize        = 4096
@@ -757,7 +757,8 @@ func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, 
 	if !isPartial {
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 		w.WriteHeader(http.StatusOK)
-		n, _ := io.Copy(w, io.LimitReader(f, size))
+		buf := make([]byte, 256*1024)
+		n, _ := io.CopyBuffer(w, io.LimitReader(f, size), buf)
 		s.metrics.bytesServed.Add(n)
 		s.activity.record("file:"+filePath, n, s.nowFn())
 		return
@@ -771,7 +772,8 @@ func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	w.Header().Set("Content-Length", strconv.FormatInt(contentLen, 10))
 	w.WriteHeader(http.StatusPartialContent)
-	n, _ := io.Copy(w, io.LimitReader(f, contentLen))
+	buf := make([]byte, 256*1024)
+	n, _ := io.CopyBuffer(w, io.LimitReader(f, contentLen), buf)
 	s.metrics.bytesServed.Add(n)
 	s.activity.record("file:"+filePath, n, s.nowFn())
 }

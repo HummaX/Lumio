@@ -20,6 +20,7 @@ const INITIAL_RETRY_MS = 1500;
 const MAX_RETRY_MS = 15000;
 const POLL_FALLBACK_MS = 5000;
 const MAX_XHR_RESPONSE_BYTES = 512_000;
+const EMIT_THROTTLE_MS = 400;
 
 class TransferStreamManager {
   private transfers: TransferItem[] = [];
@@ -28,6 +29,8 @@ class TransferStreamManager {
   private xhr: XMLHttpRequest | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private emitTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastEmitMs = 0;
   private consecutiveErrors = 0;
   private appState: AppStateStatus = AppState.currentState || 'active';
   private appStateSub: { remove: () => void } | null = null;
@@ -57,7 +60,12 @@ class TransferStreamManager {
     };
   }
 
-  private emit(): void {
+  private flushEmit(): void {
+    if (this.emitTimer) {
+      clearTimeout(this.emitTimer);
+      this.emitTimer = null;
+    }
+    this.lastEmitMs = Date.now();
     const snap = this.getSnapshot();
     this.listeners.forEach((cb) => {
       try {
@@ -68,6 +76,24 @@ class TransferStreamManager {
     });
   }
 
+  private emit(immediate = true): void {
+    if (immediate) {
+      this.flushEmit();
+      return;
+    }
+    const elapsed = Date.now() - this.lastEmitMs;
+    if (elapsed >= EMIT_THROTTLE_MS) {
+      this.flushEmit();
+      return;
+    }
+    if (!this.emitTimer) {
+      this.emitTimer = setTimeout(() => {
+        this.emitTimer = null;
+        this.flushEmit();
+      }, Math.max(40, EMIT_THROTTLE_MS - elapsed));
+    }
+  }
+
   private clearTimers(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -76,6 +102,10 @@ class TransferStreamManager {
     if (this.pollTimer) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.emitTimer) {
+      clearTimeout(this.emitTimer);
+      this.emitTimer = null;
     }
   }
 
@@ -211,6 +241,9 @@ class TransferStreamManager {
           buffer = parsed.remainder;
 
           let updated = false;
+          let urgent = false;
+          const prevCount = this.transfers.length;
+          const prevStatusSig = this.transfers.map((t) => `${t.video_id || t.id}:${t.status}`).join('|');
           for (const frame of parsed.events) {
             if (frame.event === 'snapshot' || frame.event === 'transfers' || frame.event === 'message') {
               const items = parseTransferEventPayload(frame.data);
@@ -223,21 +256,29 @@ class TransferStreamManager {
                 if (rawObj && typeof rawObj.notifications_version === 'number' && rawObj.notifications_version !== this.notificationsVersion) {
                   this.notificationsVersion = rawObj.notifications_version;
                   updated = true;
+                  urgent = true;
                 }
               } catch {
                 // ignore non-object payload
               }
             }
           }
+          if (updated && !urgent) {
+            const nextStatusSig = this.transfers.map((t) => `${t.video_id || t.id}:${t.status}`).join('|');
+            if (this.transfers.length !== prevCount || nextStatusSig !== prevStatusSig) {
+              urgent = true;
+            }
+          }
 
           if (status >= 200 && status < 300 && (this.connectionState !== 'live' || updated)) {
+            const wasLive = this.connectionState === 'live';
             this.consecutiveErrors = 0;
             if (this.pollTimer) {
               clearInterval(this.pollTimer);
               this.pollTimer = null;
             }
             this.connectionState = 'live';
-            this.emit();
+            this.emit(!wasLive || urgent);
           }
         }
 

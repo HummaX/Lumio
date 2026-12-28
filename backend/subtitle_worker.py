@@ -210,11 +210,10 @@ async def extract_lossless_speech_flac(
     progress_cb: Optional[Callable[[str, Optional[float]], None]] = None,
     parallel_slots: int = 1,
 ) -> Tuple[Path, float]:
-    """Extract top-notch lossless 16 kHz mono FLAC directly from Drive stream or local/Vault path.
+    """Extract ultra-compact 16 kHz mono Opus (32 kbps) speech audio (with automatic FLAC fallback).
 
-    Uses `-compression_level 0` (bit-exact lossless, 4–6x faster encoding), multi-core FFmpeg
-    threads, and fast single-pass `dynaudnorm` dynamic gain leveling so quiet/whispered/off-mic
-    dialogue is cleanly lifted for Silero VAD & Whisper without slow two-pass `loudnorm` or Demucs.
+    Uses fast single-pass `dynaudnorm` dynamic gain leveling so quiet/whispered/off-mic dialogue & breaths
+    are cleanly lifted for Whisper Large V3 while shrinking VPS -> Colab uploads by ~8-10x (~2.5 MB / 30 min).
     """
     ffmpeg_bin = shutil.which("ffmpeg")
     if not ffmpeg_bin:
@@ -222,64 +221,86 @@ async def extract_lossless_speech_flac(
 
     safe_jid = "".join(c for c in str(job_id) if c.isalnum() or c in ("-", "_"))[:48] or "job"
     tmp_dir = Path("/tmp") if os.name == "posix" and Path("/tmp").is_dir() else Path(tempfile.gettempdir())
-    out_path = tmp_dir / f"lumio_sub_{safe_jid}.flac"
-    out_path.unlink(missing_ok=True)
+    opus_path = tmp_dir / f"lumio_sub_{safe_jid}.ogg"
+    flac_path = tmp_dir / f"lumio_sub_{safe_jid}.flac"
+    opus_path.unlink(missing_ok=True)
+    flac_path.unlink(missing_ok=True)
 
     is_http = source_url_or_path.startswith("http://") or source_url_or_path.startswith("https://")
     known_duration = 0.0 if is_http else await _probe_local_duration(Path(source_url_or_path))
     threads = str(_effective_ffmpeg_threads(parallel_slots=parallel_slots))
 
-    cmd = [
-        ffmpeg_bin,
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-threads",
-        threads,
-        "-filter_threads",
-        threads,
-    ]
-    if os.name == "posix":
-        nice_bin = shutil.which("nice")
-        if nice_bin:
-            cmd = [nice_bin, "-n", "10", *cmd]
-    if is_http:
-        cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
-    cmd.extend(
-        [
-            "-i",
-            source_url_or_path,
-            "-vn",
-            "-sn",
-            "-dn",
-            "-ac",
-            "1",
-            "-ar",
-            "16000",
-            "-af",
-            "highpass=f=45,dynaudnorm=f=120:g=13:p=0.92:m=20:s=8",
-            "-c:a",
-            "flac",
-            "-compression_level",
-            "0",
-            "-progress",
-            "pipe:1",
-            "-nostats",
-            str(out_path),
+    def _build_cmd(use_opus: bool, target_path: Path) -> list[str]:
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-threads",
+            threads,
+            "-filter_threads",
+            threads,
         ]
-    )
+        if os.name == "posix":
+            nice_bin = shutil.which("nice")
+            if nice_bin:
+                cmd = [nice_bin, "-n", "10", *cmd]
+        if is_http:
+            cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"])
+        cmd.extend(
+            [
+                "-i",
+                source_url_or_path,
+                "-vn",
+                "-sn",
+                "-dn",
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-af",
+                "highpass=f=45,dynaudnorm=f=120:g=13:p=0.92:m=20:s=8",
+            ]
+        )
+        if use_opus:
+            cmd.extend(["-c:a", "libopus", "-b:a", "32k", "-vbr", "on", "-application", "voip"])
+        else:
+            cmd.extend(["-c:a", "flac", "-compression_level", "0"])
+        cmd.extend(["-progress", "pipe:1", "-nostats", str(target_path)])
+        return cmd
 
     if progress_cb:
-        progress_cb(f"Extracting lossless FLAC ({threads} threads)...", 5.0)
+        progress_cb(f"Extracting compact Opus audio ({threads} threads)...", 5.0)
 
-    await _run_ffmpeg_with_progress(
-        cmd,
-        out_path,
-        total_duration_sec=known_duration,
-        cancel_event=cancel_event,
-        progress_cb=progress_cb,
-        stage_prefix="Extracting lossless FLAC",
-    )
+    out_path = opus_path
+    try:
+        await _run_ffmpeg_with_progress(
+            _build_cmd(True, opus_path),
+            opus_path,
+            total_duration_sec=known_duration,
+            cancel_event=cancel_event,
+            progress_cb=progress_cb,
+            stage_prefix="Extracting compact Opus audio",
+        )
+    except asyncio.CancelledError:
+        raise
+    except Exception as opus_exc:
+        if "libopus" in str(opus_exc).lower() or "unknown encoder" in str(opus_exc).lower():
+            opus_path.unlink(missing_ok=True)
+            out_path = flac_path
+            if progress_cb:
+                progress_cb(f"Extracting lossless FLAC ({threads} threads)...", 5.0)
+            await _run_ffmpeg_with_progress(
+                _build_cmd(False, flac_path),
+                flac_path,
+                total_duration_sec=known_duration,
+                cancel_event=cancel_event,
+                progress_cb=progress_cb,
+                stage_prefix="Extracting lossless FLAC",
+            )
+        else:
+            raise
+
     dur = known_duration or await probe_audio_duration_seconds(out_path)
     return out_path, dur

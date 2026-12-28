@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, AlertTriangle, Captions, CheckCircle2, Command, Compass, Film, Info, ListPlus, X } from 'lucide-react';
 import { CatalogItem, ToastMessage, VideoItem } from '../types';
 import { api } from '../api/client';
@@ -18,22 +17,17 @@ export const ToastContainer: React.FC<{
       aria-live="polite"
       className="fixed top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-[95] flex flex-col items-center gap-2 w-full max-w-sm px-4 pointer-events-none"
     >
-      <AnimatePresence>
-        {toasts.map((t) => (
-          <motion.div
-            key={t.id}
-            initial={{ opacity: 0, y: -12, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.96 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className={`dc-on-dark relative overflow-hidden pointer-events-auto flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl border text-xs font-medium shadow-2xl backdrop-blur-2xl w-full ${
-              t.type === 'error'
-                ? 'border-rose-400/45 bg-[#121416]/96 text-rose-100'
-                : t.type === 'success'
-                ? 'border-emerald-400/40 bg-[#121416]/96 text-emerald-50'
-                : 'border-sky-400/35 bg-[#121416]/96 text-zinc-100'
-            }`}
-          >
+      {toasts.map((t) => (
+        <div
+          key={t.id}
+          className={`dc-modal-panel dc-on-dark relative overflow-hidden pointer-events-auto flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl border text-xs font-medium shadow-2xl backdrop-blur-2xl w-full ${
+            t.type === 'error'
+              ? 'border-rose-400/45 bg-[#121416]/96 text-rose-100'
+              : t.type === 'success'
+              ? 'border-emerald-400/40 bg-[#121416]/96 text-emerald-50'
+              : 'border-sky-400/35 bg-[#121416]/96 text-zinc-100'
+          }`}
+        >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 ${
@@ -72,9 +66,8 @@ export const ToastContainer: React.FC<{
                   : 'bg-gradient-to-r from-sky-400 to-violet-400'
               }`}
             />
-          </motion.div>
-        ))}
-      </AnimatePresence>
+        </div>
+      ))}
     </div>
   );
 };
@@ -108,26 +101,19 @@ export const ConfirmModal: React.FC<{
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, onCancel]);
 
+  if (!isOpen) return null;
+
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="confirm-modal-title"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onCancel();
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-modal-title"
+      className="dc-backdrop fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCancel();
+      }}
+    >
+      <div
             className="dc-modal-panel w-full max-w-md rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
           >
             <div className="px-5 py-4 border-b border-white/10 flex items-center gap-2.5">
@@ -155,10 +141,8 @@ export const ConfirmModal: React.FC<{
                 </button>
               </div>
             </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   );
 };
 
@@ -195,27 +179,20 @@ export const PlaylistModal: React.FC<{
     }
   };
 
+  if (!isOpen) return null;
+
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          role="dialog"
-          aria-modal="true"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 10, scale: 0.97 }}
-            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
-          >
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="dc-backdrop fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="dc-modal-panel w-full max-w-sm rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
+      >
             <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ListPlus className="w-4 h-4 text-accent" />
@@ -270,10 +247,8 @@ export const PlaylistModal: React.FC<{
                 </button>
               </div>
             </form>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   );
 };
 
@@ -399,27 +374,20 @@ export const CommandPalette: React.FC<{
     ? () => onSelectCatalog(firstCatalogItem)
     : actions[0]?.fn || null;
 
+  if (!isOpen) return null;
+
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          role="dialog"
-          aria-modal="true"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-start justify-center pt-16 sm:pt-20 p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, y: -12, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.97 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="dc-modal-panel w-full max-w-lg rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
-          >
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="dc-backdrop fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-start justify-center pt-16 sm:pt-20 p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="dc-modal-panel w-full max-w-lg rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden"
+      >
             <div className="px-4 py-3 border-b border-white/10 flex items-center gap-2.5">
               <span className="w-7 h-7 rounded-lg bg-gradient-to-br from-sky-500/20 via-violet-500/20 to-amber-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
                 <Command className="w-3.5 h-3.5 text-sky-300" />
@@ -598,9 +566,7 @@ export const CommandPalette: React.FC<{
                 <span><kbd className="px-1 py-0.5 rounded border border-white/15">ESC</kbd> Close</span>
               </div>
             </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      </div>
+    </div>
   );
 };

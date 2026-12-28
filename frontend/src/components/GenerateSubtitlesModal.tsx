@@ -182,13 +182,18 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
         engine: 'auto',
         force,
       });
-      if (res.already_exists) {
+      if (res.already_exists && !force) {
         onNotify?.('Subtitles are already generated for this video.', 'info');
         await loadExisting();
         return;
       }
+      lastTerminalKeyRef.current = '';
+      sawLiveSseJobRef.current = false;
       setActiveJob(res.job);
-      onNotify?.('Subtitle generation queued on Colab GPU', 'success');
+      onNotify?.(
+        force ? 'Regenerating subtitles on Colab GPU...' : 'Subtitle generation queued on Colab GPU',
+        'success'
+      );
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'Unable to start subtitle generation', 'error');
     } finally {
@@ -284,10 +289,10 @@ export const GenerateSubtitlesModal: React.FC<GenerateSubtitlesModalProps> = ({
                 type="button"
                 disabled={submitting}
                 onClick={() => handleGenerate(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-zinc-200 shrink-0 transition disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-[11px] font-semibold text-violet-100 shrink-0 transition disabled:opacity-50"
               >
-                <RefreshCw className="w-3 h-3" />
-                <span>Regenerate</span>
+                <RefreshCw className={`w-3 h-3 ${submitting ? 'animate-spin' : ''}`} />
+                <span>{submitting ? 'Starting...' : 'Regenerate'}</span>
               </button>
             </div>
           ) : (

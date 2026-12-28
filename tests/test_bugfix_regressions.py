@@ -2013,6 +2013,182 @@ class BugfixRegressionTests(unittest.TestCase):
                 self.assertEqual(res.status_code, 400, res.text)
                 self.assertIn("reconnect", res.json()["detail"].lower())
 
+    def test_subtitle_force_regenerate_and_track_replacement(self):
+        from backend.subtitle_queue import list_tracks_for_source, upsert_subtitle_track
+
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        vid_file = videos_dir / "vid-regen-1.mp4"
+        vid_file.write_bytes(b"FAKE_MP4")
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "vid-regen-1",
+                    "title": "RegenClip.mp4",
+                    "source": "LOCAL",
+                    "status": "LOCAL_READY",
+                    "is_hidden": True,
+                    "local_path": str(vid_file),
+                    "owner_username": "admin",
+                }
+            )
+        )
+        sub_dir = self.storage / "subtitles" / "vault"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        old_vtt = sub_dir / "tr_old.vtt"
+        old_vtt.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nOld line\n", encoding="utf-8")
+        asyncio.run(
+            upsert_subtitle_track(
+                self.repo,
+                {
+                    "track_id": "tr_old",
+                    "owner_username": "admin",
+                    "source_type": "vault",
+                    "source_id": "vid-regen-1",
+                    "language": "en",
+                    "task": "transcribe",
+                    "label": "English",
+                    "vtt_path": str(old_vtt),
+                    "srt_path": str(sub_dir / "tr_old.srt"),
+                    "cue_count": 1,
+                },
+            )
+        )
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        fake_job = {"job_id": "sub-regen-99", "status": "QUEUED", "stage": "Queued", "percentage": 0.0}
+        with patch(
+            "backend.routes.subtitles.subtitle_queue_manager.enqueue_job",
+            new=AsyncMock(return_value=fake_job),
+        ) as mock_enqueue, patch(
+            "backend.routes.subtitles.subtitle_queue_manager.list_jobs_for_source",
+            return_value=[],
+        ):
+            with TestClient(app) as client:
+                # Without force, returns already_exists
+                r1 = client.post(
+                    "/api/subtitles/generate",
+                    json={"source_type": "vault", "source_id": "vid-regen-1", "force": False},
+                )
+                self.assertEqual(r1.status_code, 200)
+                self.assertTrue(r1.json()["already_exists"])
+                mock_enqueue.assert_not_awaited()
+
+                # With force=True, queues regeneration even though subtitles already exist
+                r2 = client.post(
+                    "/api/subtitles/generate",
+                    json={"source_type": "vault", "source_id": "vid-regen-1", "force": True},
+                )
+                self.assertEqual(r2.status_code, 200)
+                self.assertFalse(r2.json()["already_exists"])
+                self.assertEqual(r2.json()["job"]["job_id"], "sub-regen-99")
+                mock_enqueue.assert_awaited_once()
+
+        # Upserting regenerated track cleanly replaces old track even if detected language differs
+        new_vtt = sub_dir / "tr_new.vtt"
+        new_vtt.write_text("WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nFresh regenerated line\n", encoding="utf-8")
+        asyncio.run(
+            upsert_subtitle_track(
+                self.repo,
+                {
+                    "track_id": "tr_new",
+                    "owner_username": "admin",
+                    "source_type": "vault",
+                    "source_id": "vid-regen-1",
+                    "language": "ja",
+                    "task": "transcribe",
+                    "label": "Japanese",
+                    "vtt_path": str(new_vtt),
+                    "srt_path": str(sub_dir / "tr_new.srt"),
+                    "cue_count": 1,
+                },
+            )
+        )
+        tracks_after = asyncio.run(list_tracks_for_source(self.repo, source_type="vault", source_id="vid-regen-1", is_admin=True))
+        self.assertEqual([t["track_id"] for t in tracks_after], ["tr_new"])
+        self.assertFalse(old_vtt.exists())
+
+    def test_drive_delete_detaches_local_video_and_upload_verifies_live(self):
+        from backend.routes.sync_routes.files import _detach_deleted_drive_files_from_catalog
+
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        vid_file = videos_dir / "vid-drive-live.mp4"
+        vid_file.write_bytes(b"FAKE_MP4_DATA")
+
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "vid-drive-live",
+                    "title": "DriveLiveClip.mp4",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gd_deleted_999",
+                    "drive_account_id": "primary",
+                    "status": "LOCAL_READY",
+                    "is_hidden": True,
+                    "local_path": str(vid_file),
+                    "owner_username": "admin",
+                }
+            )
+        )
+
+        # 1) Deleting from Drive inside Lumio immediately resets local video back to source='LOCAL'
+        detached = asyncio.run(_detach_deleted_drive_files_from_catalog(self.repo, "admin", ["gd_deleted_999"]))
+        self.assertEqual(detached, 1)
+        after_detach = asyncio.run(self.repo.get_by_id("vid-drive-live"))
+        self.assertEqual(after_detach["source"], "LOCAL")
+        self.assertIsNone(after_detach.get("drive_file_id"))
+
+        # 2) If deleted externally on Google Drive (stale drive_file_id in DB), upload-drive verifies LIVE:
+        #    when Drive says alive=False, clears stale link and starts uploading; when alive=True, returns already_on_drive.
+        asyncio.run(
+            self.repo.update_video(
+                "vid-drive-live",
+                {"source": "GDRIVE", "drive_file_id": "gd_external_gone"},
+            )
+        )
+
+        class _FakeProvider:
+            async def upload_file(self, *args, **kwargs):
+                return {"id": "gd_fresh_123"}
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with patch(
+            "backend.routes.media_routes.uploads._get_cloud_provider",
+            new=AsyncMock(return_value=_FakeProvider()),
+        ), patch(
+            "backend.routes.media_routes.uploads.run_upload_drive_job",
+            new=AsyncMock(return_value=None),
+        ), patch(
+            "backend.drive_manager.check_drive_file_alive",
+            new=AsyncMock(return_value=True),
+        ):
+            with TestClient(app) as client:
+                r_alive = client.post("/api/media/vid-drive-live/upload-drive", json={})
+                self.assertEqual(r_alive.status_code, 200, r_alive.text)
+                self.assertTrue(r_alive.json().get("already_on_drive"))
+
+        with patch(
+            "backend.routes.media_routes.uploads._get_cloud_provider",
+            new=AsyncMock(return_value=_FakeProvider()),
+        ), patch(
+            "backend.routes.media_routes.uploads.run_upload_drive_job",
+            new=AsyncMock(return_value=None),
+        ), patch(
+            "backend.drive_manager.check_drive_file_alive",
+            new=AsyncMock(return_value=False),
+        ):
+            with TestClient(app) as client:
+                r_gone = client.post("/api/media/vid-drive-live/upload-drive", json={})
+                self.assertEqual(r_gone.status_code, 200, r_gone.text)
+                self.assertEqual(r_gone.json().get("status"), "uploading")
+                self.assertFalse(bool(r_gone.json().get("already_on_drive")))
+                doc_now = asyncio.run(self.repo.get_by_id("vid-drive-live"))
+                self.assertEqual(doc_now["source"], "LOCAL")
+                self.assertIsNone(doc_now.get("drive_file_id"))
+
 
 if __name__ == "__main__":
     unittest.main()

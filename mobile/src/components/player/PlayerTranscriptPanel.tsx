@@ -375,9 +375,10 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
     }
   };
 
-  const handleQuickGenerate = async () => {
+  const handleQuickGenerate = async (force = false) => {
     if (!source) return;
     setGenerating(true);
+    setMenuOpen(false);
     try {
       const res = await api.generateSubtitles({
         source_type: source.sourceType,
@@ -387,14 +388,17 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
         language: 'en',
         task: 'transcribe',
         engine: 'auto',
+        force,
       });
-      if (res.already_exists) {
+      if (res.already_exists && !force) {
         onFlashBanner?.('Subtitles already ready — loading transcript');
         await fetchTracks();
         return;
       }
+      cuesCacheRef.current = {};
+      sawLiveSseJobRef.current = false;
       setActiveJob(res.job);
-      onFlashBanner?.('Queued transcript on Colab GPU');
+      onFlashBanner?.(force ? 'Regenerating transcript on Colab GPU...' : 'Queued transcript on Colab GPU');
     } catch (err) {
       onFlashBanner?.(err instanceof Error ? err.message : 'Unable to start transcript');
     } finally {
@@ -536,6 +540,18 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
             <Copy size={14} color="#a78bfa" />
             <Text style={s.dropdownText}>Copy / Share Full Transcript</Text>
           </TouchableOpacity>
+          {source && (
+            <TouchableOpacity
+              disabled={generating || Boolean(liveJobSnapshot)}
+              onPress={() => handleQuickGenerate(true)}
+              style={[s.dropdownRow, (generating || Boolean(liveJobSnapshot)) && { opacity: 0.5 }]}
+            >
+              <Sparkles size={14} color="#c084fc" />
+              <Text style={[s.dropdownText, { color: '#e9d5ff' }]}>
+                {generating || liveJobSnapshot ? 'Regenerating on Colab GPU...' : 'Regenerate Subtitles'}
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
       )}
 
@@ -599,7 +615,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
               {source && (
                 <TouchableOpacity
                   disabled={generating}
-                  onPress={handleQuickGenerate}
+                  onPress={() => handleQuickGenerate(false)}
                   style={s.genBtn}
                 >
                   {generating ? (

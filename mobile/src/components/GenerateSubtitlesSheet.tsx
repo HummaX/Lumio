@@ -160,13 +160,15 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
         engine: 'auto',
         force,
       });
-      if (res.already_exists) {
+      if (res.already_exists && !force) {
         onNotify?.('Subtitles are already generated for this video.');
         await loadExisting();
         return;
       }
+      lastTerminalKeyRef.current = '';
+      sawLiveSseJobRef.current = false;
       setActiveJob(res.job);
-      onNotify?.('Subtitle generation queued on Colab GPU');
+      onNotify?.(force ? 'Regenerating subtitles on Colab GPU...' : 'Subtitle generation queued on Colab GPU');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'Unable to start subtitle generation');
     } finally {
@@ -229,10 +231,26 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
                 <TouchableOpacity
                   disabled={submitting}
                   onPress={() => handleGenerate(true)}
-                  style={[s.delBtn, { backgroundColor: 'rgba(255,255,255,0.1)', flexDirection: 'row', gap: 4, paddingHorizontal: 10 }]}
+                  style={[
+                    s.delBtn,
+                    {
+                      backgroundColor: 'rgba(139,92,246,0.25)',
+                      borderWidth: 1,
+                      borderColor: 'rgba(196,181,253,0.45)',
+                      flexDirection: 'row',
+                      gap: 5,
+                      paddingHorizontal: 11,
+                    },
+                  ]}
                 >
-                  <RefreshCw size={12} color="#e5e7eb" />
-                  <Text style={{ color: '#e5e7eb', fontSize: 11, fontWeight: '700' }}>Redo</Text>
+                  {submitting ? (
+                    <ActivityIndicator size="small" color="#ede9fe" />
+                  ) : (
+                    <RefreshCw size={12} color="#ede9fe" />
+                  )}
+                  <Text style={{ color: '#ede9fe', fontSize: 11.5, fontWeight: '800' }}>
+                    {submitting ? 'Starting...' : 'Regenerate'}
+                  </Text>
                 </TouchableOpacity>
               </View>
             ) : (

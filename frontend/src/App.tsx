@@ -251,6 +251,7 @@ const AppContent: React.FC<AppContentProps> = ({
   const [vaultSelectMode, setVaultSelectMode] = useState(false);
   const [vaultSelectedIds, setVaultSelectedIds] = useState<Set<string>>(new Set());
   const [vaultBulkBusy, setVaultBulkBusy] = useState<string | null>(null);
+  const forceVerifyDriveRef = useRef(false);
   const [activeDriveResume, setActiveDriveResume] = useState<{
     accountId: string;
     item: {
@@ -309,8 +310,10 @@ const AppContent: React.FC<AppContentProps> = ({
     queryKey: mediaQueryKey,
     enabled: Boolean(user) && !isAdminRoute && !isDriveRoute,
     initialPageParam: 1,
-    queryFn: ({ pageParam, signal }) =>
-      api.listMedia(
+    queryFn: ({ pageParam, signal }) => {
+      const verifyDrive = forceVerifyDriveRef.current;
+      forceVerifyDriveRef.current = false;
+      return api.listMedia(
         {
           page: Number(pageParam || 1),
           limit: 200,
@@ -318,9 +321,11 @@ const AppContent: React.FC<AppContentProps> = ({
           search: activeQuerySearch || undefined,
           only_hidden: isVaultRoute || undefined,
           exclude_source: isVaultRoute ? undefined : 'GDRIVE',
+          verify_drive: verifyDrive || undefined,
         },
         signal
-      ),
+      );
+    },
     getNextPageParam: (lastPage) =>
       lastPage.page < lastPage.total_pages ? lastPage.page + 1 : undefined,
   });
@@ -983,10 +988,15 @@ const AppContent: React.FC<AppContentProps> = ({
 
   const handleUploadToDrive = async (videoId: string, title: string) => {
     try {
-      await api.uploadToDrive(videoId);
+      const res = await api.uploadToDrive(videoId);
+      if (res?.already_on_drive) {
+        showToast(`"${title}" is already live on Google Drive`, 'info');
+        return;
+      }
       showToast(`Uploading "${title}" to Google Drive`, 'info');
       openTransfers();
       refreshTransfers();
+      loadLibrary();
     } catch (err: unknown) {
       showToast(err instanceof Error ? err.message : 'Failed to start upload', 'error');
     }
@@ -1206,6 +1216,7 @@ const AppContent: React.FC<AppContentProps> = ({
                 type="button"
                 aria-label="Refresh vault"
                 onClick={() => {
+                  forceVerifyDriveRef.current = true;
                   loadLibrary();
                   refreshTransfers();
                 }}
@@ -1475,11 +1486,13 @@ const AppContent: React.FC<AppContentProps> = ({
               <div className="h-4 w-px bg-white/15 shrink-0" />
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
-                  onClick={async () => {
-                    const targets = filteredVideos.filter((v) => vaultSelectedIds.has(v.video_id));
+                {(() => {
+                  const selTargets = filteredVideos.filter((v) => vaultSelectedIds.has(v.video_id));
+                  const allHaveSubs = selTargets.length > 0 && selTargets.every((v) => Boolean(v.has_subtitles));
+                  const someHaveSubs = selTargets.some((v) => Boolean(v.has_subtitles));
+                  const missingCount = selTargets.filter((v) => !v.has_subtitles).length;
+                  const runBulkSubtitles = async (forceAll: boolean) => {
+                    const targets = forceAll ? selTargets : selTargets.filter((v) => !v.has_subtitles);
                     if (targets.length === 0) return;
                     setVaultBulkBusy('subtitles');
                     let queued = 0;
@@ -1494,8 +1507,9 @@ const AppContent: React.FC<AppContentProps> = ({
                           language: 'en',
                           task: 'transcribe',
                           engine: 'auto',
+                          force: forceAll,
                         });
-                        if (res.already_exists) skipped += 1;
+                        if (res.already_exists && !forceAll) skipped += 1;
                         else queued += 1;
                       } catch {
                         failed += 1;
@@ -1508,51 +1522,86 @@ const AppContent: React.FC<AppContentProps> = ({
                       refreshTransfers();
                     }
                     const parts = [];
-                    if (queued > 0) parts.push(`Queued ${queued} for subtitles`);
+                    if (queued > 0) parts.push(forceAll ? `Regenerating ${queued} subtitle(s)` : `Queued ${queued} for subtitles`);
                     if (skipped > 0) parts.push(`${skipped} already done`);
                     if (failed > 0) parts.push(`${failed} failed`);
                     showToast(parts.join(' · ') || 'Nothing queued', queued > 0 ? 'success' : 'info');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-violet-500/22 hover:bg-violet-500/32 border border-violet-400/45 text-violet-100 font-semibold transition disabled:opacity-45"
-                >
-                  {vaultBulkBusy === 'subtitles' ? (
-                    <Loader2 className="w-3.5 h-3.5 text-violet-300 animate-spin" />
-                  ) : (
-                    <Captions className="w-3.5 h-3.5 text-violet-300" />
-                  )}
-                  <span>{vaultBulkBusy === 'subtitles' ? 'Queueing...' : 'Subtitles'}</span>
-                </button>
+                  };
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
+                        onClick={() => runBulkSubtitles(allHaveSubs)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-violet-500/22 hover:bg-violet-500/32 border border-violet-400/45 text-violet-100 font-semibold transition disabled:opacity-45"
+                      >
+                        {vaultBulkBusy === 'subtitles' ? (
+                          <Loader2 className="w-3.5 h-3.5 text-violet-300 animate-spin" />
+                        ) : (
+                          <Captions className="w-3.5 h-3.5 text-violet-300" />
+                        )}
+                        <span>
+                          {vaultBulkBusy === 'subtitles'
+                            ? 'Queueing...'
+                            : allHaveSubs
+                            ? 'Regenerate'
+                            : someHaveSubs
+                            ? `Subtitles (${missingCount} new)`
+                            : 'Subtitles'}
+                        </span>
+                      </button>
+                      {someHaveSubs && !allHaveSubs && (
+                        <button
+                          type="button"
+                          disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
+                          onClick={() => runBulkSubtitles(true)}
+                          title="Force regenerate subtitles for all selected clips (including ones that already have subtitles)"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-fuchsia-500/18 hover:bg-fuchsia-500/28 border border-fuchsia-400/40 text-fuchsia-100 font-semibold transition disabled:opacity-45"
+                        >
+                          <RefreshCw className="w-3 h-3 text-fuchsia-300" />
+                          <span>Redo All</span>
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
 
                 {canDrive && (
                   <button
                     type="button"
                     disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
                     onClick={async () => {
-                      const targets = filteredVideos.filter(
-                        (v) => vaultSelectedIds.has(v.video_id) && v.source !== 'GDRIVE'
-                      );
-                      if (targets.length === 0) {
-                        showToast('Selected videos are already on Drive', 'info');
-                        return;
-                      }
+                      const targets = filteredVideos.filter((v) => vaultSelectedIds.has(v.video_id));
+                      if (targets.length === 0) return;
                       setVaultBulkBusy('drive');
                       let started = 0;
+                      let alreadyLive = 0;
+                      let failed = 0;
                       for (const item of targets) {
                         try {
-                          await api.uploadToDrive(item.video_id);
-                          started += 1;
-                        } catch {}
+                          const res = await api.uploadToDrive(item.video_id);
+                          if (res?.already_on_drive) alreadyLive += 1;
+                          else started += 1;
+                        } catch {
+                          failed += 1;
+                        }
                       }
                       setVaultBulkBusy(null);
                       setVaultSelectedIds(new Set());
                       setVaultSelectMode(false);
+                      await loadLibrary();
                       if (started > 0) {
                         openTransfers();
                         refreshTransfers();
-                        showToast(`Started uploading ${started} video(s) to Google Drive`, 'success');
-                      } else {
-                        showToast('Could not start Google Drive upload', 'error');
                       }
+                      const parts = [];
+                      if (started > 0) parts.push(`Uploading ${started} to Drive`);
+                      if (alreadyLive > 0) parts.push(`${alreadyLive} already live on Drive`);
+                      if (failed > 0) parts.push(`${failed} failed`);
+                      showToast(
+                        parts.join(' · ') || 'Could not start Google Drive upload',
+                        started > 0 ? 'success' : alreadyLive > 0 ? 'info' : 'error'
+                      );
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-sky-100 font-semibold transition disabled:opacity-45"
                   >
@@ -1561,7 +1610,7 @@ const AppContent: React.FC<AppContentProps> = ({
                     ) : (
                       <CloudUpload className="w-3.5 h-3.5 text-sky-300" />
                     )}
-                    <span>{vaultBulkBusy === 'drive' ? 'Uploading...' : 'To Drive'}</span>
+                    <span>{vaultBulkBusy === 'drive' ? 'Checking...' : 'To Drive'}</span>
                   </button>
                 )}
 
@@ -1749,14 +1798,16 @@ const AppContent: React.FC<AppContentProps> = ({
                         <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">Drive</span>
                       </button>
-                    ) : v.source === 'GDRIVE' ? (
-                      <span
-                        title="Backed up on Google Drive"
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-emerald-500/10 border border-emerald-400/25 text-[11px] font-semibold text-emerald-300"
+                    ) : canDrive && v.source === 'GDRIVE' ? (
+                      <button
+                        type="button"
+                        onClick={() => handleUploadToDrive(v.video_id, formatDisplayTitle(v.title))}
+                        title="Backed up on Google Drive — click to verify live or re-upload if deleted"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-emerald-500/10 hover:bg-sky-500/20 border border-emerald-400/25 hover:border-sky-400/35 text-[11px] font-semibold text-emerald-300 hover:text-sky-200 transition"
                       >
                         <Check className="w-3 h-3 shrink-0" />
                         <span className="truncate">Synced</span>
-                      </span>
+                      </button>
                     ) : null}
                     <button
                       type="button"

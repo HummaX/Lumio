@@ -545,27 +545,41 @@ async def generate_subtitles_job(
     req_task = "transcribe"
     clean_source_id = payload.source_id.strip()
 
-    # Skip re-generation if a matching subtitle track already exists on disk (unless force=True)
-    existing_tracks = await list_tracks_for_source(
-        repo,
-        source_type=st,
-        source_id=clean_source_id,
+    # If an active job is already running for this exact video, return it instead of stacking duplicates
+    cur_jobs = subtitle_queue_manager.list_jobs_for_source(
+        st,
+        clean_source_id,
         owner_username=username,
         is_admin=is_admin,
     )
-    for tr in existing_tracks:
-        tr_task = str(tr.get("task") or "transcribe").strip().lower()
-        tr_lang = str(tr.get("language") or "en").strip().lower()
-        same_target = (tr_task == req_task) and (
-            tr_lang == req_lang or req_lang == "auto" or (req_task == "translate" and tr_lang == "en")
+    active_existing = next(
+        (j for j in cur_jobs if str(j.get("status") or "").upper() in ("QUEUED", "DOWNLOADING", "PROCESSING", "UPLOADING")),
+        None,
+    )
+    if active_existing is not None:
+        return {"status": "queued", "already_exists": False, "job": active_existing}
+
+    # Skip re-generation if a matching subtitle track already exists on disk (unless force=True)
+    if not payload.force:
+        existing_tracks = await list_tracks_for_source(
+            repo,
+            source_type=st,
+            source_id=clean_source_id,
+            owner_username=username,
+            is_admin=is_admin,
         )
-        if not same_target:
-            continue
-        if not _track_files_exist(tr):
-            # Missing on disk -> remove stale index entry so we cleanly regenerate
-            await delete_subtitle_track(repo, str(tr.get("track_id") or ""))
-            continue
-        if not payload.force:
+        for tr in existing_tracks:
+            tr_task = str(tr.get("task") or "transcribe").strip().lower()
+            tr_lang = str(tr.get("language") or "en").strip().lower()
+            same_target = (tr_task == req_task) and (
+                tr_lang == req_lang or req_lang == "auto" or (req_task == "translate" and tr_lang == "en")
+            )
+            if not same_target:
+                continue
+            if not _track_files_exist(tr):
+                # Missing on disk -> remove stale index entry so we cleanly regenerate
+                await delete_subtitle_track(repo, str(tr.get("track_id") or ""))
+                continue
             return {
                 "status": "already_exists",
                 "already_exists": True,

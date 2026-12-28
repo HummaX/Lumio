@@ -2,6 +2,7 @@
 
 import math
 import re
+import time
 from typing import Any, Dict, List, Optional, Set
 from urllib.parse import quote
 
@@ -27,6 +28,118 @@ from .helpers import _assert_can_write, _get_settings, _is_admin_user, _video_be
 from .schemas import BulkActionRequest
 
 router = APIRouter()
+
+# Short per-user throttle so automatic live Drive checks on list_media stay instant (<20s cache),
+# while manual refresh (`verify_drive=true`) always checks Google Drive live immediately.
+_DRIVE_LIVE_CHECK_TS: Dict[str, float] = {}
+_DRIVE_LIVE_CHECK_TTL = 20.0
+
+
+async def _reconcile_live_drive_links(
+    request: Request,
+    repo: Any,
+    items: List[Dict[str, Any]],
+    username: str,
+    *,
+    force: bool = False,
+) -> None:
+    """Verify local items marked as GDRIVE against Google Drive LIVE and clear any deleted/trashed links."""
+    if not items or not username or repo is None:
+        return
+    candidates = [
+        it
+        for it in items
+        if str(it.get("status") or "").upper() in ("LOCAL_READY", "READY")
+        and (str(it.get("source") or "").upper() == "GDRIVE" or bool(it.get("drive_file_id")))
+    ]
+    if not candidates:
+        return
+
+    now = time.monotonic()
+    last_ts = _DRIVE_LIVE_CHECK_TS.get(username, 0.0)
+    if not force and (now - last_ts) < _DRIVE_LIVE_CHECK_TTL:
+        return
+    _DRIVE_LIVE_CHECK_TS[username] = now
+
+    # Fix any corrupted local items marked GDRIVE with no drive_file_id
+    with_id: List[Dict[str, Any]] = []
+    for it in candidates:
+        fid = str(it.get("drive_file_id") or "").strip()
+        if not fid:
+            it["source"] = "LOCAL"
+            it["drive_file_id"] = None
+            it["drive_account_id"] = None
+            it["drive_account_email"] = None
+            try:
+                await repo.update_video(
+                    it["video_id"],
+                    {"source": "LOCAL", "drive_file_id": None, "drive_account_id": None, "drive_account_email": None},
+                )
+            except Exception:
+                pass
+        else:
+            with_id.append(it)
+    if not with_id:
+        return
+
+    try:
+        from .helpers import _get_cloud_provider
+        try:
+            from backend.drive_manager import check_drive_files_alive_batch
+            from backend import drive_accounts as _da
+        except ImportError:
+            from drive_manager import check_drive_files_alive_batch  # type: ignore
+            import drive_accounts as _da  # type: ignore
+    except Exception:
+        return
+
+    # Group by drive_account_id so multi-account setups verify against the right Google Drive account
+    by_acct: Dict[str, List[Dict[str, Any]]] = {}
+    for it in with_id[:40]:
+        aid = str(it.get("drive_account_id") or "").strip()
+        by_acct.setdefault(aid, []).append(it)
+
+    for acct_id, group in by_acct.items():
+        provider = None
+        close_provider = False
+        try:
+            if acct_id and acct_id != "primary":
+                acct = await _da.get_drive_account(repo, username, acct_id)
+                provider = _da.build_provider_for_account(acct)
+                close_provider = provider is not None
+            else:
+                provider = await _get_cloud_provider(request, username=username)
+            if provider is None:
+                continue
+            fids = [str(it.get("drive_file_id") or "").strip() for it in group]
+            statuses = await check_drive_files_alive_batch(provider, fids, max_concurrency=6, timeout_seconds=4.0)
+            for it in group:
+                fid = str(it.get("drive_file_id") or "").strip()
+                if statuses.get(fid) is False:
+                    it["source"] = "LOCAL"
+                    it["drive_file_id"] = None
+                    it["drive_account_id"] = None
+                    it["drive_account_email"] = None
+                    try:
+                        await repo.update_video(
+                            it["video_id"],
+                            {
+                                "source": "LOCAL",
+                                "drive_file_id": None,
+                                "drive_account_id": None,
+                                "drive_account_email": None,
+                            },
+                        )
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        finally:
+            if close_provider and provider is not None and hasattr(provider, "close"):
+                try:
+                    await provider.close()
+                except Exception:
+                    pass
 
 
 def sign_item_poster_url(item: Dict[str, Any], username: str) -> Dict[str, Any]:
@@ -59,6 +172,7 @@ async def list_media(
     include_hidden: bool = Query(False),
     only_hidden: bool = Query(False),
     exclude_source: Optional[str] = Query(None),
+    verify_drive: bool = Query(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
     """List cataloged media items for the current user (or all users for admins)."""
@@ -106,6 +220,11 @@ async def list_media(
             total = len(items)
 
     uname = str(current_user.get("username") or "")
+    if items and (is_admin or user_has_permission(current_user, "drive")):
+        try:
+            await _reconcile_live_drive_links(request, repo, items, uname, force=verify_drive)
+        except Exception:
+            pass
     sub_ids: Set[str] = set()
     try:
         try:

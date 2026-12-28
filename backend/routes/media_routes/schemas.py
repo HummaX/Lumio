@@ -59,6 +59,7 @@ class UploadToDriveRequest(BaseModel):
     folder_id: Optional[str] = None
     account_id: Optional[str] = None
     delete_local: bool = False
+    force: bool = False
 
 
 class FollowedCreatorsPayload(BaseModel):

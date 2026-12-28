@@ -161,6 +161,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
         limit: 100,
         onlyHidden: true,
         search: search.trim() || undefined,
+        verifyDrive: isRefresh,
       });
       if (seq !== seqRef.current) return;
       setVideos(res.items || []);
@@ -352,15 +353,20 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
       setActionItem(null);
       setUploadingDriveId(v.video_id);
       try {
-        await api.uploadToDrive(v.video_id);
-        showVaultNotice(`☁️ Uploading "${formatDisplayTitle(v.title)}" to Google Drive`);
+        const res = await api.uploadToDrive(v.video_id);
+        if (res?.already_on_drive) {
+          showVaultNotice(`✅ "${formatDisplayTitle(v.title)}" is already live on Google Drive`);
+        } else {
+          showVaultNotice(`☁️ Uploading "${formatDisplayTitle(v.title)}" to Google Drive`);
+          loadVaultVideos(false);
+        }
       } catch (err: unknown) {
         showVaultNotice(err instanceof Error ? err.message : 'Google Drive upload failed');
       } finally {
         setUploadingDriveId(null);
       }
     },
-    [showVaultNotice]
+    [showVaultNotice, loadVaultVideos]
   );
 
   const handleMoveToMain = useCallback(
@@ -781,71 +787,97 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
         )}
 
         {/* Floating Glass Bulk Action Dock when in Select Mode */}
-        {selectMode && selectedIds.size > 0 && (
+        {selectMode && selectedIds.size > 0 && (() => {
+          const selectedTargets = displayedVideos.filter((v) => selectedIds.has(v.video_id));
+          const allSelectedSubtitled =
+            selectedTargets.length > 0 && selectedTargets.every((v) => Boolean(v.has_subtitles));
+          const runBulkSubtitleQueue = async (toQueue: VideoItem[], forceRegen: boolean, skippedInitial = 0) => {
+            if (toQueue.length === 0) return;
+            setBulkBusy('subtitles');
+            setBulkProgress({ done: 0, total: toQueue.length });
+            let queued = 0;
+            let skipped = skippedInitial;
+            let failed = 0;
+            let lastErr = '';
+            let completed = 0;
+            const BATCH = 4;
+            for (let i = 0; i < toQueue.length; i += BATCH) {
+              const slice = toQueue.slice(i, i + BATCH);
+              await Promise.all(
+                slice.map(async (item) => {
+                  try {
+                    const res = await api.generateSubtitles({
+                      source_type: 'vault',
+                      source_id: item.video_id,
+                      title: formatDisplayTitle(item.title),
+                      language: 'en',
+                      task: 'transcribe',
+                      engine: 'auto',
+                      force: forceRegen,
+                    });
+                    if (res.already_exists && !forceRegen) skipped += 1;
+                    else queued += 1;
+                  } catch (err: unknown) {
+                    failed += 1;
+                    if (!lastErr && err instanceof Error && err.message) lastErr = err.message;
+                  } finally {
+                    completed += 1;
+                    setBulkProgress({ done: completed, total: toQueue.length });
+                  }
+                })
+              );
+            }
+            setBulkBusy(null);
+            setBulkProgress(null);
+            setSelectedIds(new Set());
+            setSelectMode(false);
+            if (queued > 0) {
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+            }
+            const parts: string[] = [];
+            if (queued > 0) parts.push(forceRegen ? `🔥 Regenerating ${queued} subtitle(s)` : `🔥 Queued ${queued} for subtitles`);
+            if (skipped > 0) parts.push(`${skipped} already done`);
+            if (failed > 0) parts.push(`${failed} failed`);
+            showVaultNotice(
+              parts.length > 0
+                ? parts.join(' · ')
+                : lastErr || 'Could not queue subtitles — check AI Compute in Admin'
+            );
+          };
+
+          return (
           <View style={[styles.bulkBar, { bottom: Math.max(insets.bottom + 10, 18) }]}>
             <TouchableOpacity
               disabled={Boolean(bulkBusy)}
-              onPress={async () => {
-                const targets = displayedVideos.filter((v) => selectedIds.has(v.video_id));
-                if (targets.length === 0) return;
+              onPress={() => {
+                if (selectedTargets.length === 0) return;
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                const alreadySubtitled = targets.filter((v) => Boolean(v.has_subtitles));
-                const toQueue = targets.filter((v) => !v.has_subtitles);
-                if (toQueue.length === 0) {
-                  setSelectedIds(new Set());
-                  setSelectMode(false);
-                  showVaultNotice(`✅ All ${alreadySubtitled.length} selected clip(s) already have subtitles`);
+                const alreadySubtitled = selectedTargets.filter((v) => Boolean(v.has_subtitles));
+                const missing = selectedTargets.filter((v) => !v.has_subtitles);
+                if (missing.length === 0) {
+                  // Every selected clip already has subtitles -> regenerate them immediately with force=true!
+                  runBulkSubtitleQueue(selectedTargets, true, 0);
                   return;
                 }
-                setBulkBusy('subtitles');
-                setBulkProgress({ done: 0, total: toQueue.length });
-                let queued = 0;
-                let skipped = alreadySubtitled.length;
-                let failed = 0;
-                let lastErr = '';
-                let completed = 0;
-                const BATCH = 4;
-                for (let i = 0; i < toQueue.length; i += BATCH) {
-                  const slice = toQueue.slice(i, i + BATCH);
-                  await Promise.all(
-                    slice.map(async (item) => {
-                      try {
-                        const res = await api.generateSubtitles({
-                          source_type: 'vault',
-                          source_id: item.video_id,
-                          title: formatDisplayTitle(item.title),
-                          language: 'en',
-                          task: 'transcribe',
-                          engine: 'auto',
-                        });
-                        if (res.already_exists) skipped += 1;
-                        else queued += 1;
-                      } catch (err: unknown) {
-                        failed += 1;
-                        if (!lastErr && err instanceof Error && err.message) lastErr = err.message;
-                      } finally {
-                        completed += 1;
-                        setBulkProgress({ done: completed, total: toQueue.length });
-                      }
-                    })
+                if (alreadySubtitled.length > 0) {
+                  Alert.alert(
+                    'Generate Subtitles',
+                    `${alreadySubtitled.length} of ${selectedTargets.length} selected clips already have subtitles.`,
+                    [
+                      { text: 'Cancel', style: 'cancel' },
+                      {
+                        text: `Only Missing (${missing.length})`,
+                        onPress: () => runBulkSubtitleQueue(missing, false, alreadySubtitled.length),
+                      },
+                      {
+                        text: `Regenerate All (${selectedTargets.length})`,
+                        onPress: () => runBulkSubtitleQueue(selectedTargets, true, 0),
+                      },
+                    ]
                   );
+                  return;
                 }
-                setBulkBusy(null);
-                setBulkProgress(null);
-                setSelectedIds(new Set());
-                setSelectMode(false);
-                if (queued > 0) {
-                  Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-                }
-                const parts: string[] = [];
-                if (queued > 0) parts.push(`🔥 Queued ${queued} for subtitles`);
-                if (skipped > 0) parts.push(`${skipped} already done`);
-                if (failed > 0) parts.push(`${failed} failed`);
-                showVaultNotice(
-                  parts.length > 0
-                    ? parts.join(' · ')
-                    : lastErr || 'Could not queue subtitles — check AI Compute in Admin'
-                );
+                runBulkSubtitleQueue(missing, false, 0);
               }}
               style={[styles.bulkBtn, { borderColor: 'rgba(167,139,250,0.45)', backgroundColor: 'rgba(139,92,246,0.18)' }]}
             >
@@ -857,6 +889,8 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               <Text style={[styles.bulkBtnText, { color: '#ede9fe' }]}>
                 {bulkBusy === 'subtitles' && bulkProgress
                   ? `${bulkProgress.done}/${bulkProgress.total}`
+                  : allSelectedSubtitled
+                  ? 'Regenerate'
                   : 'Subtitles'}
               </Text>
             </TouchableOpacity>
@@ -864,23 +898,29 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
             <TouchableOpacity
               disabled={Boolean(bulkBusy)}
               onPress={async () => {
-                const targets = displayedVideos.filter((v) => selectedIds.has(v.video_id) && v.source !== 'GDRIVE');
-                if (targets.length === 0) {
-                  showVaultNotice('Selected clips are already on Drive');
-                  return;
-                }
+                if (selectedTargets.length === 0) return;
                 setBulkBusy('drive');
                 let started = 0;
-                for (const item of targets) {
+                let alreadyLive = 0;
+                let failed = 0;
+                for (const item of selectedTargets) {
                   try {
-                    await api.uploadToDrive(item.video_id);
-                    started += 1;
-                  } catch {}
+                    const res = await api.uploadToDrive(item.video_id);
+                    if (res?.already_on_drive) alreadyLive += 1;
+                    else started += 1;
+                  } catch {
+                    failed += 1;
+                  }
                 }
                 setBulkBusy(null);
                 setSelectedIds(new Set());
                 setSelectMode(false);
-                showVaultNotice(started > 0 ? `☁️ Uploading ${started} clip(s) to Google Drive` : 'Drive upload failed');
+                loadVaultVideos(false);
+                const parts: string[] = [];
+                if (started > 0) parts.push(`☁️ Uploading ${started} to Drive`);
+                if (alreadyLive > 0) parts.push(`${alreadyLive} already live on Drive`);
+                if (failed > 0) parts.push(`${failed} failed`);
+                showVaultNotice(parts.join(' · ') || 'Drive upload failed');
               }}
               style={[styles.bulkBtn, { borderColor: 'rgba(56,189,248,0.4)', backgroundColor: 'rgba(56,189,248,0.15)' }]}
             >
@@ -951,7 +991,8 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               <Text style={[styles.bulkBtnText, { color: '#fecdd3' }]}>Delete</Text>
             </TouchableOpacity>
           </View>
-        )}
+          );
+        })()}
 
         {/* In-Modal Floating Toast (never hidden underneath Android Modal window) */}
         {vaultToast && (

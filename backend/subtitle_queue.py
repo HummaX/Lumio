@@ -586,7 +586,7 @@ async def backup_vault_subtitle_to_drive(repo: Any, track_doc: Dict[str, Any]) -
 
 
 async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
-    """Atomically replace any existing track for the same (source, language, task, owner) and persist."""
+    """Atomically replace any existing track for the same (source, task) and persist."""
     track_doc = _attach_db_subtitle_content(track_doc)
     col = getattr(repo, "subtitle_tracks_col", None) if repo is not None else None
     if col is not None:
@@ -594,12 +594,12 @@ async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
             match_q = {
                 "source_type": track_doc["source_type"],
                 "source_id": track_doc["source_id"],
-                "language": track_doc["language"],
                 "task": track_doc["task"],
-                "owner_username": track_doc["owner_username"],
             }
-            old_docs = await col.find(match_q, {"_id": 0}).to_list(length=20)
+            old_docs = await col.find(match_q, {"_id": 0}).to_list(length=50)
             for old in old_docs:
+                if old.get("track_id") == track_doc.get("track_id"):
+                    continue
                 for key in ("srt_path", "vtt_path"):
                     p = old.get(key)
                     if p and p != track_doc.get(key):
@@ -620,20 +620,19 @@ async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
             if (
                 old.get("source_type") == track_doc["source_type"]
                 and old.get("source_id") == track_doc["source_id"]
-                and old.get("language") == track_doc["language"]
                 and old.get("task") == track_doc["task"]
-                and old.get("owner_username") == track_doc["owner_username"]
             ):
-                for key in ("srt_path", "vtt_path"):
-                    p = old.get(key)
-                    if p:
-                        try:
-                            Path(p).unlink(missing_ok=True)
-                        except OSError:
-                            pass
+                if old.get("track_id") != track_doc.get("track_id"):
+                    for key in ("srt_path", "vtt_path"):
+                        p = old.get(key)
+                        if p and p != track_doc.get(key):
+                            try:
+                                Path(p).unlink(missing_ok=True)
+                            except OSError:
+                                pass
                 continue
             kept.append(old)
-        kept.append(track_doc)
+        kept.insert(0, track_doc)
         await save_subtitle_tracks(repo, kept)
 
 

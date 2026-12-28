@@ -339,6 +339,72 @@ async def get_drive_item_details(
     return normalize_drive_item(data)
 
 
+async def check_drive_file_alive(
+    provider: GoogleDriveProvider,
+    file_id: str,
+) -> Optional[bool]:
+    """Verify LIVE against Google Drive whether a file still exists and is NOT in Trash.
+
+    Returns:
+        True  - File exists on Google Drive and trashed == False
+        False - File was permanently deleted (404) or moved to Trash (trashed == True)
+        None  - Transient error / unable to reach Drive (caller should treat as unknown)
+    """
+    try:
+        clean_id = _clean_drive_id(file_id)
+    except ValueError:
+        return False
+    try:
+        resp = await _drive_api_request(
+            provider,
+            "GET",
+            f"{provider.DRIVE_API_BASE}/files/{clean_id}",
+            params={
+                "supportsAllDrives": "true",
+                "fields": "id, trashed",
+            },
+        )
+        data = resp.json() or {}
+        if not data.get("id") or bool(data.get("trashed", False)):
+            return False
+        return True
+    except FileNotFoundError:
+        return False
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "404" in msg or "not found" in msg or "file not found" in msg:
+            return False
+        return None
+
+
+async def check_drive_files_alive_batch(
+    provider: GoogleDriveProvider,
+    file_ids: List[str],
+    *,
+    max_concurrency: int = 6,
+    timeout_seconds: float = 4.5,
+) -> Dict[str, Optional[bool]]:
+    """Verify multiple Google Drive file IDs concurrently with bounded timeout."""
+    unique_ids = list(dict.fromkeys(str(fid or "").strip() for fid in file_ids if str(fid or "").strip()))
+    if not unique_ids:
+        return {}
+    sem = asyncio.Semaphore(max(1, max_concurrency))
+    results: Dict[str, Optional[bool]] = {}
+
+    async def _probe(fid: str) -> None:
+        async with sem:
+            results[fid] = await check_drive_file_alive(provider, fid)
+
+    tasks = [asyncio.create_task(_probe(fid)) for fid in unique_ids]
+    try:
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout_seconds)
+    except asyncio.TimeoutError:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
+    return results
+
+
 async def rename_drive_item(
     provider: GoogleDriveProvider,
     file_id: str,

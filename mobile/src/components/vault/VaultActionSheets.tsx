@@ -165,7 +165,7 @@ export const VaultActionSheets: React.FC<VaultActionSheetsProps> = ({
                 <Text style={sheetStyles.rowText}>Save Offline to Phone</Text>
               </TouchableOpacity>
 
-              {actionItem.source !== 'GDRIVE' && (
+              {actionItem.status !== 'REMOTE_ONLY' && (
                 <TouchableOpacity
                   disabled={uploadingDriveId === actionItem.video_id}
                   onPress={() => onUploadToDrive(actionItem)}
@@ -177,7 +177,9 @@ export const VaultActionSheets: React.FC<VaultActionSheetsProps> = ({
                   </View>
                   <Text style={sheetStyles.rowText}>
                     {uploadingDriveId === actionItem.video_id
-                      ? 'Starting Google Drive Upload...'
+                      ? 'Checking Google Drive...'
+                      : actionItem.source === 'GDRIVE'
+                      ? 'Verify / Re-Upload to Drive'
                       : 'Back Up to Google Drive'}
                   </Text>
                 </TouchableOpacity>

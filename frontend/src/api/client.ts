@@ -266,6 +266,7 @@ export const api = {
       include_hidden?: boolean;
       only_hidden?: boolean;
       exclude_source?: string;
+      verify_drive?: boolean;
     } = {},
     signal?: AbortSignal
   ): Promise<{
@@ -283,6 +284,7 @@ export const api = {
     if (params.include_hidden) qs.set('include_hidden', '1');
     if (params.only_hidden) qs.set('only_hidden', '1');
     if (params.exclude_source) qs.set('exclude_source', params.exclude_source);
+    if (params.verify_drive) qs.set('verify_drive', '1');
     const query = qs.toString();
     return await request(`/api/media${query ? `?${query}` : ''}`, { signal });
   },
@@ -336,9 +338,12 @@ export const api = {
 
   async uploadToDrive(
     videoId: string,
-    opts: { folderId?: string; accountId?: string; deleteLocal?: boolean } = {}
-  ): Promise<{ status: string; transfer_id?: string }> {
-    const payload: Record<string, unknown> = { delete_local: Boolean(opts.deleteLocal) };
+    opts: { folderId?: string; accountId?: string; deleteLocal?: boolean; force?: boolean } = {}
+  ): Promise<{ status: string; already_on_drive?: boolean; transfer_id?: string; drive_file_id?: string }> {
+    const payload: Record<string, unknown> = {
+      delete_local: Boolean(opts.deleteLocal),
+      force: Boolean(opts.force),
+    };
     if (opts.folderId) payload.folder_id = opts.folderId;
     if (opts.accountId) payload.account_id = opts.accountId;
     return await request(`/api/media/${encodeURIComponent(videoId)}/upload-drive`, {

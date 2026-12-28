@@ -231,6 +231,46 @@ async def upload_local_video_to_drive(
             detail="Google Drive is not configured. Open Google Drive and sign in first.",
         )
 
+    # Live Google Drive verification: if MongoDB says this video is already on Drive, check Drive LIVE!
+    # If the file was deleted or trashed on Google Drive (even outside Lumio), clear the stale link and re-upload.
+    force_upload = bool(payload.force) if payload else False
+    existing_drive_id = str(video.get("drive_file_id") or "").strip()
+    if existing_drive_id and not force_upload:
+        try:
+            try:
+                from backend.drive_manager import check_drive_file_alive
+            except ImportError:
+                from drive_manager import check_drive_file_alive  # type: ignore
+            alive = await check_drive_file_alive(provider, existing_drive_id)
+        except Exception:
+            alive = None
+        if alive is True:
+            if req_acct and provider is not None and hasattr(provider, "close"):
+                try:
+                    await provider.close()
+                except Exception:
+                    pass
+            return {
+                "status": "already_on_drive",
+                "already_on_drive": True,
+                "video_id": clean_id,
+                "drive_file_id": existing_drive_id,
+            }
+        if alive is False:
+            # File was deleted/trashed on Drive -> clear stale DB metadata immediately and proceed with upload
+            await repo.update_video(
+                clean_id,
+                {
+                    "source": "LOCAL",
+                    "drive_file_id": None,
+                    "drive_account_id": None,
+                    "drive_account_email": None,
+                },
+            )
+    elif not existing_drive_id and str(video.get("source") or "").upper() == "GDRIVE":
+        # Stale source='GDRIVE' without a drive_file_id -> reset so upload proceeds cleanly
+        await repo.update_video(clean_id, {"source": "LOCAL"})
+
     req_folder = payload.folder_id if payload else None
     delete_local = bool(payload.delete_local) if payload else False
     is_vault_video = bool(video.get("is_hidden", False))

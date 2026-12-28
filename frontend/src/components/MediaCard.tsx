@@ -255,11 +255,11 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
             </button>
           )}
 
-          {isLocalReady && !video.drive_file_id && (
+          {isLocalReady && (
             <button
               type="button"
               onClick={() => onUploadToDrive(video.video_id, displayTitle)}
-              title="Send to Google Drive"
+              title={video.drive_file_id ? 'Verify / Re-upload to Google Drive' : 'Send to Google Drive'}
               aria-label="Upload to Google Drive"
               className="min-h-[38px] sm:min-h-0 p-2 rounded-xl bg-white/5 hover:bg-white/10 text-sky-300 border border-white/10"
             >

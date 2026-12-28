@@ -7,6 +7,7 @@ import {
   Copy,
   FileText,
   Loader2,
+  RefreshCw,
   Search,
   Sparkles,
   X,
@@ -225,6 +226,16 @@ export const WebTranscriptDrawer: React.FC<WebTranscriptDrawerProps> = ({
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          {onOpenGenerate && tracks.length > 0 && (
+            <button
+              type="button"
+              onClick={onOpenGenerate}
+              title="Regenerate subtitles"
+              className="p-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-violet-200 transition"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowTimestamps((v) => !v)}

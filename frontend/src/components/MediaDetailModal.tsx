@@ -319,7 +319,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                 </button>
               )}
 
-              {isLocalReady && !video.drive_file_id && (
+              {isLocalReady && (
                 <button
                   type="button"
                   onClick={() => {
@@ -329,7 +329,7 @@ export const MediaDetailModal: React.FC<MediaDetailModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs bg-white/5 hover:bg-white/10 text-neutral-300 border border-white/10 transition"
                 >
                   <CloudUpload className="w-3.5 h-3.5" />
-                  <span>Save to Drive</span>
+                  <span>{video.drive_file_id ? 'Verify / Re-upload Drive' : 'Save to Drive'}</span>
                 </button>
               )}
             </div>

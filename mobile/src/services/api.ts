@@ -135,6 +135,7 @@ export const api = {
     includeHidden?: boolean;
     onlyHidden?: boolean;
     excludeSource?: string;
+    verifyDrive?: boolean;
   } = {}): Promise<{
     items: VideoItem[];
     page: number;
@@ -152,6 +153,7 @@ export const api = {
       qs.set('include_hidden', '1');
     }
     if (params.excludeSource) qs.set('exclude_source', params.excludeSource);
+    if (params.verifyDrive) qs.set('verify_drive', '1');
     const q = qs.toString();
     return request(`/api/media${q ? `?${q}` : ''}`);
   },
@@ -182,9 +184,12 @@ export const api = {
 
   async uploadToDrive(
     videoId: string,
-    opts: { folderId?: string; accountId?: string; deleteLocal?: boolean } = {}
-  ): Promise<{ status: string; video_id: string; transfer_id?: string }> {
-    const payload: Record<string, unknown> = { delete_local: Boolean(opts.deleteLocal) };
+    opts: { folderId?: string; accountId?: string; deleteLocal?: boolean; force?: boolean } = {}
+  ): Promise<{ status: string; already_on_drive?: boolean; video_id: string; transfer_id?: string; drive_file_id?: string }> {
+    const payload: Record<string, unknown> = {
+      delete_local: Boolean(opts.deleteLocal),
+      force: Boolean(opts.force),
+    };
     if (opts.folderId) payload.folder_id = opts.folderId;
     if (opts.accountId) payload.account_id = opts.accountId;
     return request(`/api/media/${encodeURIComponent(videoId)}/upload-drive`, {

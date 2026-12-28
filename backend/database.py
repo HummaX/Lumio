@@ -390,7 +390,16 @@ class InMemoryMediaRepository(AbstractMediaRepository):
             if video_id not in self._videos:
                 return None
             doc = self._videos[video_id]
+            old_did = doc.get("drive_file_id")
+            old_owner = doc.get("owner_username") or ""
             doc.update(updates)
+            new_did = doc.get("drive_file_id")
+            new_owner = doc.get("owner_username") or ""
+            if old_did and (old_did != new_did or old_owner != new_owner):
+                self._drive_index.pop(f"{old_owner}:{old_did}", None)
+                self._drive_index.pop(old_did, None)
+            if new_did:
+                self._drive_index[f"{new_owner}:{new_did}"] = video_id
             doc["updated_at"] = datetime.utcnow()
             return dict(doc)
 

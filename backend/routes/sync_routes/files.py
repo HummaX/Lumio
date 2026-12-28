@@ -276,6 +276,50 @@ async def restore_account_drive_file(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+async def _detach_deleted_drive_files_from_catalog(
+    repo: Any,
+    username: str,
+    file_ids: List[str],
+) -> int:
+    """Immediately sync local Library/Vault records when their Google Drive backup is trashed or deleted."""
+    clean_ids = [str(fid or "").strip() for fid in (file_ids or []) if str(fid or "").strip()]
+    if not clean_ids or repo is None:
+        return 0
+    updated = 0
+    for fid in clean_ids:
+        try:
+            existing = await repo.get_by_drive_id(fid, owner_username=username)
+            if existing is None:
+                existing = await repo.get_by_drive_id(fid, owner_username=None)
+            if existing:
+                if str(existing.get("status") or "").upper() == "REMOTE_ONLY":
+                    await repo.delete_video(existing["video_id"])
+                else:
+                    await repo.update_video(
+                        existing["video_id"],
+                        {
+                            "source": "LOCAL",
+                            "drive_file_id": None,
+                            "drive_account_id": None,
+                            "drive_account_email": None,
+                        },
+                    )
+                updated += 1
+        except Exception:
+            pass
+    # Also detach any SubtitleVault backup link pointing at these deleted Drive file IDs
+    sub_col = getattr(repo, "subtitle_tracks_col", None)
+    if sub_col is not None:
+        try:
+            await sub_col.update_many(
+                {"drive_vtt_file_id": {"$in": clean_ids}},
+                {"$unset": {"drive_vtt_file_id": "", "drive_folder": ""}},
+            )
+        except Exception:
+            pass
+    return updated
+
+
 @router.delete("/accounts/{account_id}/files/{file_id}")
 async def delete_account_drive_file(
     account_id: str,
@@ -298,9 +342,7 @@ async def delete_account_drive_file(
 
     try:
         repo = getattr(request.app.state, "repository", None) or get_repository()
-        existing = await repo.get_by_drive_id(file_id, owner_username=current_user["username"])
-        if existing and existing.get("status") == "REMOTE_ONLY":
-            await repo.delete_video(existing["video_id"])
+        await _detach_deleted_drive_files_from_catalog(repo, current_user["username"], [file_id])
     except Exception:
         pass
     return result
@@ -334,7 +376,7 @@ async def run_account_drive_batch_action(
     _assert_drive_perm(current_user)
     try:
         provider = await _get_cached_account_provider(request, current_user["username"], account_id)
-        return await batch_drive_action(
+        res = await batch_drive_action(
             provider,
             payload.action,
             payload.file_ids,
@@ -348,6 +390,14 @@ async def run_account_drive_batch_action(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if str(payload.action or "").strip().lower() in ("trash", "delete"):
+        try:
+            repo = getattr(request.app.state, "repository", None) or get_repository()
+            await _detach_deleted_drive_files_from_catalog(repo, current_user["username"], payload.file_ids)
+        except Exception:
+            pass
+    return res
 
 
 @router.get("/accounts/{account_id}/files/{file_id}/sharing")

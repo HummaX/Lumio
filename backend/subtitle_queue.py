@@ -920,7 +920,7 @@ class SubtitleQueueManager:
                     raise asyncio.CancelledError("Subtitle extraction cancelled.")
                 size_mb = round(path.stat().st_size / (1024 * 1024), 1) if path.is_file() else 0.0
                 if job.get("status") in ("QUEUED", "DOWNLOADING"):
-                    job["stage"] = f"Speech audio ready ({size_mb} MB) — queued for GPU..."
+                    job["stage"] = f"Lossless FLAC ready ({size_mb} MB) — queued for GPU..."
                     job["percentage"] = max(float(job.get("percentage") or 0.0), 18.0)
                     self._publish_sse(app, job)
                 return path, dur
@@ -1608,10 +1608,10 @@ class SubtitleQueueManager:
                             flac_path, duration_sec = await self._extract_audio_for_job(app, job, cancel_ev)
                         job_duration_sec = float(duration_sec or 0.0)
 
-                        audio_ext = (flac_path.suffix or ".ogg").lower()
+                        audio_ext = (flac_path.suffix or ".flac").lower()
                         remote_audio = f"/content/lumio_audio_{job['job_id']}{audio_ext}"
                         size_mb = round(flac_path.stat().st_size / (1024 * 1024), 1) if flac_path.is_file() else 0.0
-                        job["stage"] = f"Uploading speech audio ({size_mb} MB) to Colab {assigned_gpu}..."
+                        job["stage"] = f"Uploading lossless FLAC ({size_mb} MB) to Colab {assigned_gpu}..."
                         job["percentage"] = 18.0
                         self._publish_sse(app, job)
 

@@ -19,11 +19,14 @@ import {
   clearAuthSession,
   getAuthToken,
   getPersistentDeviceId,
+  getRefreshToken,
   saveAuthSession,
+  updateAuthTokens,
 } from './authStorage';
 import { getServerUrl } from './serverConfig';
 
 let _onUnauthorized: (() => void) | null = null;
+let _refreshInFlight: Promise<boolean> | null = null;
 
 function getAsciiDeviceHeader(): string {
   const consts = Platform.constants as Record<string, unknown> | undefined;
@@ -39,7 +42,65 @@ export function setApiUnauthorizedHandler(cb: (() => void) | null): void {
   _onUnauthorized = cb;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+/** Single-flight mobile refresh token rotation — coalesces concurrent 401s into one network call. */
+async function tryRefreshMobileToken(): Promise<boolean> {
+  if (_refreshInFlight) return _refreshInFlight;
+  const refreshTok = getRefreshToken();
+  if (!refreshTok) return false;
+  _refreshInFlight = (async () => {
+    try {
+      const base = getServerUrl().replace(/\/+$/, '');
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      let resp: Response;
+      try {
+        resp = await fetch(`${base}/api/auth/refresh`, {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-Client-Id': getPersistentDeviceId(),
+            'X-Device-Name': getAsciiDeviceHeader(),
+            'X-Auth-Token-Mode': 'mobile',
+          },
+          body: JSON.stringify({ refresh_token: refreshTok }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!resp.ok) return false;
+      const data = (await resp.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        username?: string;
+        role?: string;
+        display_name?: string;
+        avatar?: string;
+        permissions?: UserSession['permissions'];
+      };
+      if (!data?.access_token) return false;
+      const updatedUser: UserSession | undefined = data.username
+        ? {
+            username: data.username,
+            role: data.role || 'user',
+            display_name: data.display_name || data.username,
+            avatar: data.avatar,
+            permissions: data.permissions,
+          }
+        : undefined;
+      await updateAuthTokens(data.access_token, data.refresh_token ?? null, updatedUser);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      _refreshInFlight = null;
+    }
+  })();
+  return _refreshInFlight;
+}
+
+async function request<T>(path: string, options: RequestInit = {}, _retried = false): Promise<T> {
   const base = getServerUrl().replace(/\/+$/, '');
   const url = `${base}${path.startsWith('/') ? '' : '/'}${path}`;
   const token = getAuthToken();
@@ -70,7 +131,17 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       extSignal.removeEventListener('abort', onExtAbort);
     }
   }
-  if (resp.status === 401 && !path.includes('/api/auth/token')) {
+  if (
+    resp.status === 401 &&
+    !_retried &&
+    !path.includes('/api/auth/token') &&
+    !path.includes('/api/auth/refresh') &&
+    !path.includes('/api/auth/logout')
+  ) {
+    const refreshed = await tryRefreshMobileToken();
+    if (refreshed) {
+      return request<T>(path, options, true);
+    }
     await clearAuthSession();
     if (_onUnauthorized) _onUnauthorized();
   }
@@ -93,21 +164,25 @@ export const api = {
   async login(username: string, password: string): Promise<UserSession> {
     const res = await request<{
       access_token: string;
+      refresh_token?: string;
       username: string;
       role: string;
       display_name?: string;
+      avatar?: string;
       permissions?: UserSession['permissions'];
     }>('/api/auth/token', {
       method: 'POST',
+      headers: { 'X-Auth-Token-Mode': 'mobile' },
       body: JSON.stringify({ username: username.trim(), password }),
     });
     const sessionUser: UserSession = {
       username: res.username,
       role: res.role || 'user',
       display_name: res.display_name || res.username,
+      avatar: res.avatar,
       permissions: res.permissions,
     };
-    await saveAuthSession(res.access_token, sessionUser);
+    await saveAuthSession(res.access_token, sessionUser, res.refresh_token ?? null);
     return sessionUser;
   },
 
@@ -116,8 +191,12 @@ export const api = {
   },
 
   async logout(): Promise<void> {
+    const refreshTok = getRefreshToken();
     try {
-      await request('/api/auth/logout', { method: 'POST' });
+      await request('/api/auth/logout', {
+        method: 'POST',
+        ...(refreshTok ? { body: JSON.stringify({ refresh_token: refreshTok }) } : {}),
+      });
     } catch {
       // ignore network failures on sign-out
     }

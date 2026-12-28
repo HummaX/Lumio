@@ -1,8 +1,33 @@
 """Cross-user public cache reuse, reference-counted disk deletion, and fair user quota accounting."""
 
 from pathlib import Path
+import time
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
+
+_QUOTA_CACHE: Dict[Tuple[int, str, int], Tuple[float, List[Dict[str, Any]]]] = {}
+_QUOTA_CACHE_TTL = 10.0
+
+
+def invalidate_quota_cache() -> None:
+    """Clear the cached per-user storage quota snapshot after library mutations."""
+    _QUOTA_CACHE.clear()
+
+
+async def _fetch_projected_videos(
+    repo: Any,
+    fields: Tuple[str, ...],
+    *,
+    limit: int = 5000,
+    include_hidden: bool = True,
+) -> List[Dict[str, Any]]:
+    if hasattr(repo, "list_videos_projected"):
+        return await repo.list_videos_projected(fields, limit=limit, include_hidden=include_hidden)
+    try:
+        items, _ = await repo.list_videos(skip=0, limit=limit, include_hidden=include_hidden)
+    except TypeError:
+        items, _ = await repo.list_videos(skip=0, limit=limit)
+    return items
 
 try:
     from backend.database import VideoModel
@@ -161,9 +186,12 @@ async def clone_cached_video_for_user(
     }
     if existing:
         updated = await repo.update_video(new_video_id, payload)
+        invalidate_quota_cache()
         return updated or {**existing, **payload}
     doc = VideoModel(video_id=new_video_id, **payload).model_dump()
-    return await repo.create_video(doc)
+    created = await repo.create_video(doc)
+    invalidate_quota_cache()
+    return created
 
 
 async def safe_unlink_local_path_if_unreferenced(
@@ -190,10 +218,12 @@ async def safe_unlink_local_path_if_unreferenced(
         target_resolved = str(target)
 
     try:
-        try:
-            all_items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
-        except TypeError:
-            all_items, _ = await repo.list_videos(skip=0, limit=5000)
+        all_items = await _fetch_projected_videos(
+            repo,
+            ("video_id", "local_path"),
+            limit=5000,
+            include_hidden=True,
+        )
         for other in all_items:
             if str(other.get("video_id") or "") == str(deleted_video_id):
                 continue
@@ -212,6 +242,7 @@ async def safe_unlink_local_path_if_unreferenced(
 
     try:
         target.unlink()
+        invalidate_quota_cache()
         return True
     except Exception:
         return False
@@ -221,9 +252,18 @@ async def compute_user_storage_quotas(
     repo: Any,
     app_settings: Any,
     username: Optional[str] = None,
+    *,
+    use_cache: bool = True,
 ) -> List[Dict[str, Any]]:
     """Compute per-user storage quota usage, counting shared cached copies as 0 quota (tracked under cached_bytes)."""
     default_quota = int(getattr(app_settings, "USER_STORAGE_QUOTA_BYTES", 50 * 1024 * 1024 * 1024) or (50 * 1024**3))
+    cache_key = (id(repo), str(username or "").strip().lower(), default_quota)
+    now = time.monotonic()
+    if use_cache:
+        cached = _QUOTA_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < _QUOTA_CACHE_TTL:
+            return [dict(row) for row in cached[1]]
+
     user_buckets: Dict[str, Dict[str, Any]] = {}
 
     def _bucket(owner: str) -> Dict[str, Any]:
@@ -245,10 +285,12 @@ async def compute_user_storage_quotas(
         _bucket(str(username))
 
     try:
-        try:
-            items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
-        except TypeError:
-            items, _ = await repo.list_videos(skip=0, limit=5000)
+        items = await _fetch_projected_videos(
+            repo,
+            ("owner_username", "local_path", "status", "file_size_bytes", "is_cached_copy"),
+            limit=5000,
+            include_hidden=True,
+        )
         for item in items:
             owner = str(item.get("owner_username") or "admin")
             if username and owner.lower() != str(username).lower():
@@ -273,4 +315,9 @@ async def compute_user_storage_quotas(
     except Exception:
         pass
 
-    return sorted(user_buckets.values(), key=lambda x: x["total_bytes"], reverse=True)
+    result = sorted(user_buckets.values(), key=lambda x: x["total_bytes"], reverse=True)
+    if use_cache:
+        if len(_QUOTA_CACHE) > 128:
+            _QUOTA_CACHE.clear()
+        _QUOTA_CACHE[cache_key] = (now, [dict(row) for row in result])
+    return result

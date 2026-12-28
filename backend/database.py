@@ -9,7 +9,7 @@ import asyncio
 from datetime import datetime
 from pathlib import Path
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlparse
 import uuid
 
@@ -111,6 +111,21 @@ class AbstractMediaRepository(ABC):
     ) -> Tuple[List[Dict[str, Any]], int]:
         """List videos with pagination and search filter, returning (items, total_count)."""
         ...
+
+    async def list_videos_projected(
+        self,
+        fields: Sequence[str],
+        *,
+        limit: int = 5000,
+        include_hidden: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """Fetch only the requested video fields to minimize DB network transfer on internal scans."""
+        try:
+            items, _ = await self.list_videos(skip=0, limit=limit, include_hidden=include_hidden)
+        except TypeError:
+            items, _ = await self.list_videos(skip=0, limit=limit)
+        field_set = set(fields)
+        return [{k: v for k, v in item.items() if k in field_set} for item in items]
 
     @abstractmethod
     async def upsert_drive_video(
@@ -293,6 +308,24 @@ class InMemoryMediaRepository(AbstractMediaRepository):
             total = len(items)
             sliced = items[skip : skip + limit]
             return [dict(x) for x in sliced], total
+
+    async def list_videos_projected(
+        self,
+        fields: Sequence[str],
+        *,
+        limit: int = 5000,
+        include_hidden: bool = True,
+    ) -> List[Dict[str, Any]]:
+        field_set = set(fields)
+        async with self._lock:
+            out: List[Dict[str, Any]] = []
+            for v in self._videos.values():
+                if not include_hidden and bool(v.get("is_hidden")):
+                    continue
+                out.append({k: val for k, val in v.items() if k in field_set})
+                if len(out) >= limit:
+                    break
+            return out
 
     async def upsert_drive_video(
         self,
@@ -568,6 +601,21 @@ class MongoMediaRepository(AbstractMediaRepository):
         cursor = self.videos_col.find(query, {"_id": 0}).sort("created_at", -1).skip(skip).limit(limit)
         items = await cursor.to_list(length=limit)
         return items, total
+
+    async def list_videos_projected(
+        self,
+        fields: Sequence[str],
+        *,
+        limit: int = 5000,
+        include_hidden: bool = True,
+    ) -> List[Dict[str, Any]]:
+        query: Dict[str, Any] = {} if include_hidden else {"is_hidden": {"$ne": True}}
+        projection: Dict[str, int] = {"_id": 0}
+        for f in fields:
+            if f:
+                projection[str(f)] = 1
+        cursor = self.videos_col.find(query, projection).limit(limit)
+        return await cursor.to_list(length=limit)
 
     async def upsert_drive_video(
         self,

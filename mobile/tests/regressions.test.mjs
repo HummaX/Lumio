@@ -338,3 +338,16 @@ test('Regression: Mobile player supports 2-finger pinch-to-zoom Fit/Fill and per
   assert.match(hud, /captionSize = 'normal'/, 'PlayerHudOverlay must accept captionSize prop');
   assert.match(hud, /captionScale/, 'PlayerHudOverlay must scale captionFontSize by captionScale');
 });
+
+test('Regression: Mobile auth persists rotating refresh token and deduplicates concurrent 401 refreshes', () => {
+  const storage = readMobileFile('src/services/authStorage.ts');
+  assert.match(storage, /export function getRefreshToken\(/, 'authStorage must export getRefreshToken');
+  assert.match(storage, /export async function updateAuthTokens\(/, 'authStorage must export updateAuthTokens');
+  assert.match(storage, /refreshToken:\s*_refreshToken/, 'authStorage must persist refreshToken in AsyncStorage');
+
+  const apiSrc = readMobileFile('src/services/api.ts');
+  assert.match(apiSrc, /let _refreshInFlight:\s*Promise<boolean>\s*\|\s*null\s*=\s*null/, 'api.ts must coalesce concurrent refreshes via _refreshInFlight');
+  assert.match(apiSrc, /X-Auth-Token-Mode':\s*'mobile'/, 'api.ts must opt into mobile JSON refresh tokens');
+  assert.match(apiSrc, /const refreshed = await tryRefreshMobileToken\(\);[\s\S]*?return request<T>\(path, options, true\);/, 'api.ts must retry once after successful refresh');
+  assert.match(apiSrc, /\/api\/auth\/logout[\s\S]*?refresh_token:\s*refreshTok/, 'api.ts logout must send refresh_token for server-side revocation');
+});

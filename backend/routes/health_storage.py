@@ -74,8 +74,17 @@ def _dir_size_bytes(path: Path) -> int:
 
 
 def invalidate_storage_cache() -> None:
-    """Clear the cached storage breakdown snapshot after catalog or disk mutations."""
+    """Clear cached storage breakdown and per-user quota snapshots after catalog or disk mutations."""
     _STORAGE_CACHE.clear()
+    try:
+        from backend.routes.media_routes.cache_helpers import invalidate_quota_cache
+    except ImportError:
+        try:
+            from routes.media_routes.cache_helpers import invalidate_quota_cache  # type: ignore
+        except ImportError:
+            invalidate_quota_cache = None  # type: ignore
+    if invalidate_quota_cache is not None:
+        invalidate_quota_cache()
 
 
 STORAGE_AUTO_EVICT_SETTING_KEY = "storage_auto_evict_v1"
@@ -147,10 +156,17 @@ async def _list_evictable_drive_backed_videos(repo: Any) -> list[Dict[str, Any]]
     if repo is None:
         return []
     try:
-        try:
-            items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
-        except TypeError:
-            items, _ = await repo.list_videos(skip=0, limit=5000)
+        if hasattr(repo, "list_videos_projected"):
+            items = await repo.list_videos_projected(
+                ("video_id", "local_path", "status", "drive_file_id", "is_hidden", "last_watched_at", "updated_at", "created_at"),
+                limit=5000,
+                include_hidden=True,
+            )
+        else:
+            try:
+                items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
+            except TypeError:
+                items, _ = await repo.list_videos(skip=0, limit=5000)
     except Exception:
         return []
 
@@ -435,10 +451,17 @@ async def compute_storage_breakdown(app_settings: Any, repo: Any) -> Dict[str, A
     local_only_count = 0
     if repo is not None:
         try:
-            try:
-                items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
-            except TypeError:
-                items, _ = await repo.list_videos(skip=0, limit=5000)
+            if hasattr(repo, "list_videos_projected"):
+                items = await repo.list_videos_projected(
+                    ("source", "local_path", "is_hidden"),
+                    limit=5000,
+                    include_hidden=True,
+                )
+            else:
+                try:
+                    items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
+                except TypeError:
+                    items, _ = await repo.list_videos(skip=0, limit=5000)
 
             def _stat_items() -> tuple[int, int, int, int]:
                 c_bytes = 0

@@ -2420,6 +2420,138 @@ class BugfixRegressionTests(unittest.TestCase):
         self.assertEqual(evicted_doc["status"], "REMOTE_ONLY")
         self.assertIsNone(evicted_doc["local_path"])
 
+    def test_projected_video_queries_quota_cache_and_auth_stores_split(self):
+        import backend.auth as auth_mod
+        import backend.auth_stores as stores_mod
+        from backend.routes.health_storage import invalidate_storage_cache
+        from backend.routes.media_routes.cache_helpers import compute_user_storage_quotas
+
+        # 1. auth.py cleanly re-exports stores from auth_stores.py and removed dead validate_ws_token
+        self.assertIs(auth_mod.rate_limiter, stores_mod.rate_limiter)
+        self.assertIs(auth_mod.refresh_token_store, stores_mod.refresh_token_store)
+        self.assertIs(auth_mod.device_session_store, stores_mod.device_session_store)
+        self.assertIs(auth_mod.web_code_store, stores_mod.web_code_store)
+        self.assertFalse(hasattr(auth_mod, "validate_ws_token"))
+
+        # 2. list_videos_projected returns ONLY requested fields (omits heavy synopsis/tracks)
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        f1 = videos_dir / "proj1.mp4"
+        f1.write_bytes(b"1234567890" * 100)
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "v-proj-1",
+                    "title": "Projected Film",
+                    "owner_username": "alice",
+                    "local_path": str(f1),
+                    "file_size_bytes": 1000,
+                    "status": "LOCAL_READY",
+                    "overview": "Very long plot summary that should not be projected.",
+                    "audio_tracks": [{"index": 0, "language": "en"}],
+                }
+            )
+        )
+        projected = asyncio.run(self.repo.list_videos_projected(("video_id", "owner_username", "status")))
+        self.assertEqual(len(projected), 1)
+        self.assertEqual(set(projected[0].keys()), {"video_id", "owner_username", "status"})
+        self.assertNotIn("overview", projected[0])
+
+        # 3. Quota cache returns cached value and clears cleanly on invalidate_storage_cache()
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        invalidate_storage_cache()
+        q1 = asyncio.run(compute_user_storage_quotas(self.repo, cfg, username="alice"))
+        self.assertEqual(q1[0]["total_bytes"], 1000)
+
+        asyncio.run(self.repo.update_video("v-proj-1", {"file_size_bytes": 2500}))
+        invalidate_storage_cache()
+        q2 = asyncio.run(compute_user_storage_quotas(self.repo, cfg, username="alice"))
+        self.assertEqual(q2[0]["total_bytes"], 2500)
+
+    def test_mobile_refresh_token_rotation_web_cookie_isolation_and_device_revocation(self):
+        from backend.auth import hash_password, rate_limiter
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "mobileuser",
+                    "password_hash": hash_password("MobilePass123!"),
+                    "role": "member",
+                    "created_at": "2026-12-28T00:00:00Z",
+                }
+            )
+        )
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            # 1. Web login (no X-Auth-Token-Mode: mobile) MUST NOT expose refresh_token in JSON
+            web_login = client.post(
+                "/api/auth/token",
+                json={"username": "mobileuser", "password": "MobilePass123!"},
+            )
+            self.assertEqual(web_login.status_code, 200)
+            self.assertNotIn("refresh_token", web_login.json())
+
+            # 2. Mobile login (with X-Auth-Token-Mode: mobile) returns rotating refresh_token in JSON
+            client.cookies.clear()
+            mob_headers = {"X-Auth-Token-Mode": "mobile", "X-Client-Id": "mob-device-123456"}
+            mob_login = client.post(
+                "/api/auth/token",
+                json={"username": "mobileuser", "password": "MobilePass123!"},
+                headers=mob_headers,
+            )
+            self.assertEqual(mob_login.status_code, 200)
+            mob_body = mob_login.json()
+            rt1 = mob_body.get("refresh_token")
+            self.assertTrue(isinstance(rt1, str) and len(rt1) > 20)
+
+            # 3. Mobile refresh via JSON body (with zero cookies) rotates tokens cleanly
+            client.cookies.clear()
+            ref1 = client.post(
+                "/api/auth/refresh",
+                json={"refresh_token": rt1},
+                headers=mob_headers,
+            )
+            self.assertEqual(ref1.status_code, 200, ref1.text)
+            rt2 = ref1.json().get("refresh_token")
+            at2 = ref1.json().get("access_token")
+            self.assertTrue(rt2 and rt2 != rt1)
+            self.assertTrue(at2)
+
+            # 4. Replaying already-used refresh token rt1 fails with 401
+            client.cookies.clear()
+            replay = client.post(
+                "/api/auth/refresh",
+                json={"refresh_token": rt1},
+                headers=mob_headers,
+            )
+            self.assertEqual(replay.status_code, 401)
+
+            # 5. Logout with JSON refresh_token revokes session; subsequent refresh fails with 401
+            client.cookies.clear()
+            lo = client.post(
+                "/api/auth/logout",
+                json={"refresh_token": rt2},
+                headers={"Authorization": f"Bearer {at2}", **mob_headers},
+            )
+            self.assertEqual(lo.status_code, 200)
+            client.cookies.clear()
+            after_lo = client.post(
+                "/api/auth/refresh",
+                json={"refresh_token": rt2},
+                headers=mob_headers,
+            )
+            self.assertEqual(after_lo.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -218,10 +218,25 @@ async def login_for_access_token(
     )
 
 
+async def _extract_refresh_token(request: Request) -> str:
+    raw = (request.cookies.get("refresh_token") or "").strip()
+    if raw:
+        return raw
+    try:
+        ct = (request.headers.get("content-type") or "").lower()
+        if "application/json" in ct:
+            body = await request.json()
+            if isinstance(body, dict):
+                return str(body.get("refresh_token") or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
 @router.post("/refresh")
 async def refresh_session(request: Request, response: Response) -> Dict[str, Any]:
-    """Rotate HttpOnly refresh token cookie and issue a fresh short-lived access token."""
-    raw_refresh = request.cookies.get("refresh_token")
+    """Rotate HttpOnly cookie or mobile JSON refresh token and issue a fresh short-lived access token."""
+    raw_refresh = await _extract_refresh_token(request)
     if not raw_refresh:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token missing")
     payload = decode_refresh_token(raw_refresh)
@@ -264,7 +279,7 @@ async def refresh_session(request: Request, response: Response) -> Dict[str, Any
 @router.post("/logout")
 async def logout_user(request: Request, response: Response) -> Dict[str, Any]:
     """Revoke refresh token, remove current device session, clear session cookies, and sign out."""
-    raw_refresh = request.cookies.get("refresh_token")
+    raw_refresh = await _extract_refresh_token(request)
     if raw_refresh:
         try:
             payload = decode_refresh_token(raw_refresh)

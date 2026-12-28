@@ -44,7 +44,30 @@ var (
 	rangeHeaderRe         = regexp.MustCompile(`(?i)^bytes=(\d*)-(\d*)$`)
 	hlsSegmentNameRe      = regexp.MustCompile(`^(?:init\.mp4|seg_\d{1,6}\.m4s)$`)
 	safeIDRe              = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+	copyBufPool           = sync.Pool{
+		New: func() any {
+			buf := make([]byte, 256*1024)
+			return &buf
+		},
+	}
 )
+
+func etagMatches(ifNoneMatch, etag string) bool {
+	if ifNoneMatch == "" || etag == "" {
+		return false
+	}
+	cleanTarget := strings.TrimPrefix(strings.TrimSpace(etag), "W/")
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		cand := strings.TrimSpace(part)
+		if cand == "*" {
+			return true
+		}
+		if strings.TrimPrefix(cand, "W/") == cleanTarget {
+			return true
+		}
+	}
+	return false
+}
 
 type streamerConfig struct {
 	ListenAddr       string
@@ -719,6 +742,13 @@ func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, 
 		w.Header().Set("Content-Disposition", contentDisposition)
 	}
 
+	_, hasRangeHeader := r.Header["Range"]
+	if !hasRangeHeader && etag != "" && etagMatches(r.Header.Get("If-None-Match"), etag) {
+		s.metrics.directServes.Add(1)
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
 	if r.Method == http.MethodHead {
 		s.metrics.directServes.Add(1)
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
@@ -726,7 +756,6 @@ func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 
-	_, hasRangeHeader := r.Header["Range"]
 	if size == 0 {
 		if hasRangeHeader {
 			w.Header().Set("Content-Range", "bytes */0")
@@ -753,12 +782,13 @@ func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, 
 	s.metrics.directServes.Add(1)
 	s.metrics.activeStreams.Add(1)
 	defer s.metrics.activeStreams.Add(-1)
+	bufPtr := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bufPtr)
 
 	if !isPartial {
 		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 		w.WriteHeader(http.StatusOK)
-		buf := make([]byte, 256*1024)
-		n, _ := io.CopyBuffer(w, io.LimitReader(f, size), buf)
+		n, _ := io.CopyBuffer(w, io.LimitReader(f, size), *bufPtr)
 		s.metrics.bytesServed.Add(n)
 		s.activity.record("file:"+filePath, n, s.nowFn())
 		return
@@ -772,8 +802,7 @@ func (s *streamerServer) serveRangeFile(w http.ResponseWriter, r *http.Request, 
 	w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 	w.Header().Set("Content-Length", strconv.FormatInt(contentLen, 10))
 	w.WriteHeader(http.StatusPartialContent)
-	buf := make([]byte, 256*1024)
-	n, _ := io.CopyBuffer(w, io.LimitReader(f, contentLen), buf)
+	n, _ := io.CopyBuffer(w, io.LimitReader(f, contentLen), *bufPtr)
 	s.metrics.bytesServed.Add(n)
 	s.activity.record("file:"+filePath, n, s.nowFn())
 }
@@ -933,6 +962,14 @@ func (s *streamerServer) handleVideoStream(w http.ResponseWriter, r *http.Reques
 	}
 	safePath, err := safePathWithin(res.LocalPath, s.cfg.StorageDir)
 	if err != nil {
+		s.cache.delete(resolveCacheKey("video", videoID, auth, 0, ""))
+		s.fallbackProxy(w, r)
+		return
+	}
+	if st, statErr := os.Stat(safePath); statErr != nil || st.IsDir() {
+		// Local file was evicted/removed (e.g., 85% Auto-Evict Guard -> REMOTE_ONLY):
+		// drop stale resolveCache entry and seamlessly fall back to FastAPI cloud streaming.
+		s.cache.delete(resolveCacheKey("video", videoID, auth, 0, ""))
 		s.fallbackProxy(w, r)
 		return
 	}
@@ -968,6 +1005,14 @@ func (s *streamerServer) handleAudioStream(w http.ResponseWriter, r *http.Reques
 	}
 	safePath, err := safePathWithin(res.LocalPath, s.cfg.StorageDir)
 	if err != nil {
+		s.cache.delete(resolveCacheKey("video", videoID, auth, 0, ""))
+		s.fallbackProxy(w, r)
+		return
+	}
+	if st, statErr := os.Stat(safePath); statErr != nil || st.IsDir() {
+		// Local file was evicted/removed (e.g., 85% Auto-Evict Guard -> REMOTE_ONLY):
+		// drop stale resolveCache entry and seamlessly fall back to FastAPI cloud streaming.
+		s.cache.delete(resolveCacheKey("video", videoID, auth, 0, ""))
 		s.fallbackProxy(w, r)
 		return
 	}
@@ -1163,8 +1208,9 @@ func (s *streamerServer) handleDriveStream(w http.ResponseWriter, r *http.Reques
 	s.activity.record(driveStreamKey, 0, s.nowFn())
 
 	w.WriteHeader(upResp.StatusCode)
-	buf := make([]byte, 256*1024)
-	n, _ := io.CopyBuffer(w, upResp.Body, buf)
+	bufPtr := copyBufPool.Get().(*[]byte)
+	defer copyBufPool.Put(bufPtr)
+	n, _ := io.CopyBuffer(w, upResp.Body, *bufPtr)
 	s.metrics.bytesServed.Add(n)
 	s.activity.record(driveStreamKey, n, s.nowFn())
 }

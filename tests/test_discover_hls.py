@@ -53,7 +53,7 @@ class DockerComposeVpnTests(unittest.TestCase):
             self.assertEqual(gluetun["image"], "qmcgaw/gluetun:latest")
             self.assertIn("NET_ADMIN", gluetun["cap_add"])
             gluetun_env = "\n".join(str(x) for x in gluetun["environment"])
-            self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000,8080,8888}", gluetun_env)
+            self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-8000,8080,8888}", gluetun_env)
             for port_map in gluetun.get("ports", []):
                 self.assertTrue(str(port_map).startswith("127.0.0.1:"))
             self.assertEqual(qbittorrent["image"], "lscr.io/linuxserver/qbittorrent:latest")
@@ -92,7 +92,7 @@ class DockerComposeVpnTests(unittest.TestCase):
         self.assertIn("chown -R 10001:10001", start_sh)
         env_ex = (ROOT / ".env.example").read_text(encoding="utf-8")
         self.assertIn("QBITTORRENT_URL=http://gluetun:8080", env_ex)
-        self.assertIn("FIREWALL_INPUT_PORTS=11470,8000,8080", env_ex)
+        self.assertIn("FIREWALL_INPUT_PORTS=8000,8080,8888", env_ex)
         self.assertIn("FIREWALL_OUTBOUND_SUBNETS=172.16.0.0/12,192.168.0.0/16,10.0.0.0/8", env_ex)
         compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("./backend:/app/backend:ro", compose_text)

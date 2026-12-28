@@ -545,3 +545,75 @@ func TestGoStreamerDriveStreamEndToEnd(t *testing.T) {
 		t.Fatalf("expected Drive and proxy fallback invocations, got driveCalls=%d proxyHits=%d", driveCalls.Load(), proxyHits.Load())
 	}
 }
+
+func TestEtagNotModifiedAndPostEvictFallback(t *testing.T) {
+	storageDir := t.TempDir()
+	videosDir := filepath.Join(storageDir, "videos")
+	if err := os.MkdirAll(videosDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	vidPath := filepath.Join(videosDir, "evictme.mp4")
+	if err := os.WriteFile(vidPath, []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var fallbackHits atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/stream-resolve" {
+			writeJSON(w, http.StatusOK, resolveResult{
+				Allowed:   true,
+				LocalPath: vidPath,
+				MimeType:  "video/mp4",
+				ETag:      `"evict-etag-1"`,
+			})
+			return
+		}
+		fallbackHits.Add(1)
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("cloud-stream"))
+	}))
+	defer backend.Close()
+
+	srv, err := newStreamerServer(streamerConfig{
+		BackendURL:       backend.URL,
+		JWTSecretKey:     "test-secret-key-at-least-32-bytes-long",
+		StorageDir:       storageDir,
+		HLSRamDir:        t.TempDir(),
+		DisableAuth:      true,
+		StreamBurstBytes: 1024,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Initial GET populates resolveCache and returns 200 with ETag
+	req1 := httptest.NewRequest(http.MethodGet, "/api/media/vid_evict/stream", nil)
+	rec1 := httptest.NewRecorder()
+	srv.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK || rec1.Header().Get("ETag") != `"evict-etag-1"` {
+		t.Fatalf("expected 200 with ETag, got code=%d etag=%q", rec1.Code, rec1.Header().Get("ETag"))
+	}
+
+	// 2. Non-Range request with matching If-None-Match returns 304 Not Modified
+	req304 := httptest.NewRequest(http.MethodGet, "/api/media/vid_evict/stream", nil)
+	req304.Header.Set("If-None-Match", `"evict-etag-1"`)
+	rec304 := httptest.NewRecorder()
+	srv.ServeHTTP(rec304, req304)
+	if rec304.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 Not Modified, got %d", rec304.Code)
+	}
+
+	// 3. Evict file from disk while resolveCache still holds LocalPath -> seamlessly falls back to FastAPI
+	if err := os.Remove(vidPath); err != nil {
+		t.Fatal(err)
+	}
+	reqEvicted := httptest.NewRequest(http.MethodGet, "/api/media/vid_evict/stream", nil)
+	recEvicted := httptest.NewRecorder()
+	srv.ServeHTTP(recEvicted, reqEvicted)
+	if recEvicted.Code != http.StatusPartialContent || recEvicted.Body.String() != "cloud-stream" {
+		t.Fatalf("expected seamless fallback to cloud stream after eviction, got code=%d body=%q", recEvicted.Code, recEvicted.Body.String())
+	}
+	if fallbackHits.Load() != 1 {
+		t.Fatalf("expected 1 fallback hit, got %d", fallbackHits.Load())
+	}
+}

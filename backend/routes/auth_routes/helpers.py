@@ -271,7 +271,7 @@ async def _issue_session_cookies(
         secure=is_secure,
         samesite="lax",
     )
-    return {
+    payload_out: Dict[str, Any] = {
         "access_token": access_token,
         "token_type": "bearer",
         "expires_in": expires_in,
@@ -282,3 +282,8 @@ async def _issue_session_cookies(
         "permissions": sanitize_permissions(permissions, role=role),
         "session_id": session_id,
     }
+    # Native mobile apps opt into rotating JSON refresh tokens via X-Auth-Token-Mode: mobile;
+    # web browsers never receive refresh_token in JSON (HttpOnly cookie only).
+    if (request.headers.get("X-Auth-Token-Mode") or "").strip().lower() == "mobile":
+        payload_out["refresh_token"] = refresh_token
+    return payload_out

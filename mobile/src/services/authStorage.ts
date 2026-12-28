@@ -7,10 +7,13 @@ const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 interface StoredAuthPayload {
   token: string;
+  refreshToken?: string | null;
   user: UserSession;
 }
 
 let _token: string | null = null;
+let _refreshToken: string | null = null;
+let _user: UserSession | null = null;
 let _deviceId: string | null = null;
 
 function generateDeviceId(): string {
@@ -28,6 +31,10 @@ export function getPersistentDeviceId(): string {
 
 export function getAuthToken(): string | null {
   return _token;
+}
+
+export function getRefreshToken(): string | null {
+  return _refreshToken;
 }
 
 export async function loadAuthSession(): Promise<{ token: string | null; user: UserSession | null }> {
@@ -49,6 +56,8 @@ export async function loadAuthSession(): Promise<{ token: string | null; user: U
       const parsed = JSON.parse(raw) as StoredAuthPayload;
       if (parsed && typeof parsed.token === 'string' && parsed.token && parsed.user?.username) {
         _token = parsed.token;
+        _refreshToken = typeof parsed.refreshToken === 'string' && parsed.refreshToken ? parsed.refreshToken : null;
+        _user = parsed.user;
         loadedUser = parsed.user;
       }
     }
@@ -58,17 +67,54 @@ export async function loadAuthSession(): Promise<{ token: string | null; user: U
   return { token: _token, user: loadedUser };
 }
 
-export async function saveAuthSession(token: string, user: UserSession): Promise<void> {
+export async function saveAuthSession(
+  token: string,
+  user: UserSession,
+  refreshToken?: string | null
+): Promise<void> {
   _token = token;
+  _user = user;
+  if (refreshToken !== undefined) {
+    _refreshToken = refreshToken || null;
+  }
   try {
-    await AsyncStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, user }));
+    await AsyncStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({ token, refreshToken: _refreshToken, user })
+    );
   } catch {
     // ignore storage write error
   }
 }
 
+export async function updateAuthTokens(
+  token: string,
+  refreshToken?: string | null,
+  userPatch?: UserSession
+): Promise<void> {
+  _token = token;
+  if (refreshToken !== undefined) {
+    _refreshToken = refreshToken || null;
+  }
+  if (userPatch) {
+    _user = userPatch;
+  }
+  if (_user) {
+    try {
+      await AsyncStorage.setItem(
+        AUTH_STORAGE_KEY,
+        JSON.stringify({ token: _token, refreshToken: _refreshToken, user: _user })
+      );
+    } catch {
+      // ignore storage write error
+    }
+  }
+}
+
 export async function clearAuthSession(): Promise<void> {
   _token = null;
+  _refreshToken = null;
+  _user = null;
   try {
     await AsyncStorage.removeItem(AUTH_STORAGE_KEY);
   } catch {

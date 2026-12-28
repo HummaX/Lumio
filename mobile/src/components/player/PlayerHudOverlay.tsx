@@ -1,7 +1,7 @@
 import React from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { useAndroidSafeInsets } from '../../utils/safeArea';
-import { ArrowLeft, Bookmark, Captions, ChevronDown, Cloud, EllipsisVertical, FileText, Lock, Pause, Play } from 'lucide-react-native';
+import { ArrowLeft, Bookmark, Captions, ChevronDown, Cloud, EllipsisVertical, FileText, Lock, Maximize2, Pause, Play } from 'lucide-react-native';
 import { PlayerLaunchRequest } from '../../types';
 import { SpriteCue } from '../../utils/spriteParser';
 import { formatCleanTitle, formatDuration } from '../../utils/format';
@@ -34,6 +34,7 @@ interface PlayerHudOverlayProps {
   hasActiveSubtitle?: boolean;
   selectedAudioTrack: number;
   speed: number;
+  aspectLabel?: string;
   bookmarkCount?: number;
   transcriptOpen?: boolean;
   canOpenTranscript?: boolean;
@@ -47,6 +48,7 @@ interface PlayerHudOverlayProps {
   onTogglePlayPause: () => void;
   onOpenAudioMenu: () => void;
   onCycleSpeed: () => void;
+  onCycleAspect?: () => void;
   onScrubStart: () => void;
   onScrubEnd: (targetSeconds: number) => void;
   onScrubCancel: () => void;
@@ -74,6 +76,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   hasActiveSubtitle = false,
   selectedAudioTrack,
   speed,
+  aspectLabel,
   bookmarkCount = 0,
   transcriptOpen = false,
   canOpenTranscript = false,
@@ -87,6 +90,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   onTogglePlayPause,
   onOpenAudioMenu,
   onCycleSpeed,
+  onCycleAspect,
   onScrubStart,
   onScrubEnd,
   onScrubCancel,
@@ -94,9 +98,11 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   const insets = useAndroidSafeInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const isNarrow = compact || !isLandscape || winW < 460;
-  const topPad = compact ? 6 : isLandscape ? Math.max(insets.top + 4, 14) : Math.max(insets.top + 8, 16);
-  const bottomPad = compact ? 6 : isLandscape ? Math.max(insets.bottom + 12, 18) : 18;
-  const horizPad = compact ? 10 : isLandscape ? Math.max(insets.left, insets.right, 16) : 12;
+  const topPad = compact ? 6 : isLandscape ? Math.max(insets.top + 4, 14) : Math.max(insets.top + 8, 18);
+  const bottomPad = compact ? 6 : isLandscape ? Math.max(insets.bottom + 8, 16) : Math.max(insets.bottom + 14, 24);
+  const leftPad = compact ? 10 : isLandscape ? Math.max(insets.left + 8, 20) : 14;
+  const rightPad = compact ? 10 : isLandscape ? Math.max(insets.right + 8, 20) : 14;
+  const horizPad = Math.max(leftPad, rightPad);
   const pillStyle = isNarrow ? styles.iconPillCompact : styles.iconPill;
   const iconSz = isNarrow ? 16 : 19;
 
@@ -126,7 +132,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
         style={[
           styles.topBar,
           compact && styles.topBarCompact,
-          { paddingHorizontal: horizPad, paddingTop: topPad },
+          { paddingLeft: leftPad, paddingRight: rightPad, paddingTop: topPad },
         ]}
       >
         <LinearFade colors={TOP_HUD_FADE_COLORS} />
@@ -177,7 +183,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
         style={[
           styles.bottomBar,
           compact && styles.bottomBarCompact,
-          { paddingHorizontal: horizPad, paddingBottom: bottomPad },
+          { paddingLeft: leftPad, paddingRight: rightPad, paddingBottom: bottomPad },
         ]}
       >
         <LinearFade colors={BOTTOM_HUD_FADE_COLORS} />
@@ -249,6 +255,17 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
             <TouchableOpacity onPress={onCycleSpeed} style={[styles.chipBtn, isNarrow && styles.chipBtnCompact]}>
               <Text style={[styles.chipText, isNarrow && styles.chipTextCompact]}>{speed}x</Text>
             </TouchableOpacity>
+
+            {onCycleAspect ? (
+              <TouchableOpacity
+                onPress={onCycleAspect}
+                style={[styles.chipBtn, isNarrow && styles.chipBtnCompact, aspectLabel && aspectLabel !== 'Fit' && styles.chipBtnAccent]}
+                accessibilityLabel="Cycle screen aspect ratio"
+              >
+                <Maximize2 size={13} color={aspectLabel && aspectLabel !== 'Fit' ? '#a78bfa' : '#fafafa'} />
+                {!isNarrow && aspectLabel ? <Text style={styles.chipText}>{aspectLabel}</Text> : null}
+              </TouchableOpacity>
+            ) : null}
           </View>
         </View>
       </View>

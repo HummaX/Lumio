@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
-const { withAndroidManifest, withDangerousMod, withMainApplication } = require('@expo/config-plugins');
+const { withAndroidManifest, withAndroidStyles, withDangerousMod, withMainApplication } = require('@expo/config-plugins');
 
 const SENTINEL = 'CLOUDCINEMA_NATIVE_ADBLOCK';
 const DOWNLOAD_SENTINEL = 'CLOUDCINEMA_NATIVE_DOWNLOAD_INTERCEPT';
@@ -487,6 +487,10 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
     }
 
     private val ioExecutor = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile
+    private var immersiveEnabled: Boolean = false
+    private val pendingImmersiveTasks = ArrayList<Runnable>()
 
     override fun getName(): String = "CCBrowserBridge"
 
@@ -496,10 +500,168 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
         } catch (_: Throwable) {
         }
         try {
+            cancelPendingImmersiveTasks()
+        } catch (_: Throwable) {
+        }
+        try {
             ioExecutor.shutdownNow()
         } catch (_: Throwable) {
         }
         super.invalidate()
+    }
+
+    private fun cancelPendingImmersiveTasks() {
+        synchronized(pendingImmersiveTasks) {
+            for (r in pendingImmersiveTasks) {
+                mainHandler.removeCallbacks(r)
+            }
+            pendingImmersiveTasks.clear()
+        }
+    }
+
+    @Suppress("VisibleForTests")
+    private fun collectAllAppWindows(activity: android.app.Activity): List<android.view.Window> {
+        val result = ArrayList<android.view.Window>()
+        val seen = java.util.IdentityHashMap<android.view.Window, Boolean>()
+        fun addWindow(w: android.view.Window?) {
+            if (w != null && !seen.containsKey(w)) {
+                seen[w] = true
+                result.add(w)
+            }
+        }
+        fun walkForModals(v: android.view.View?) {
+            if (v == null) return
+            if (v is com.facebook.react.views.modal.ReactModalHostView) {
+                val dlgWin = v.dialog?.window
+                if (dlgWin != null && !seen.containsKey(dlgWin)) {
+                    addWindow(dlgWin)
+                    walkForModals(dlgWin.decorView)
+                }
+            }
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    walkForModals(v.getChildAt(i))
+                }
+            }
+        }
+        addWindow(activity.window)
+        walkForModals(activity.window?.decorView)
+        // Best-effort fallback for non-React dialogs on Android <= 14 (ignored cleanly on API 35+)
+        try {
+            val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+            val wmg = wmgClass.getMethod("getInstance").invoke(null)
+            val rootsField = wmgClass.getDeclaredField("mRoots")
+            rootsField.isAccessible = true
+            val roots = rootsField.get(wmg) as? List<*>
+            roots?.forEach { root ->
+                try {
+                    val viewField = root?.javaClass?.getDeclaredField("mView")
+                    viewField?.isAccessible = true
+                    val decor = viewField?.get(root) as? android.view.View
+                    val winField = decor?.javaClass?.getDeclaredField("mWindow")
+                    winField?.isAccessible = true
+                    addWindow(winField?.get(decor) as? android.view.Window)
+                } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {}
+        return result
+    }
+
+    private fun applyImmersiveToWindow(win: android.view.Window, isDialog: Boolean, enabled: Boolean) {
+        try {
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(win, false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val lp = win.attributes
+                if (lp != null) {
+                    lp.layoutInDisplayCutoutMode = if (enabled) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                        } else {
+                            android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        }
+                    } else {
+                        android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    }
+                    win.attributes = lp
+                }
+            }
+            @Suppress("DEPRECATION")
+            win.statusBarColor = android.graphics.Color.TRANSPARENT
+            @Suppress("DEPRECATION")
+            win.navigationBarColor = android.graphics.Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                win.isNavigationBarContrastEnforced = false
+                win.isStatusBarContrastEnforced = false
+            }
+            if (enabled) {
+                @Suppress("DEPRECATION")
+                win.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+                if (isDialog) {
+                    win.setLayout(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    val contentParent = win.decorView.findViewById<android.view.ViewGroup>(android.R.id.content)
+                    if (contentParent != null) {
+                        contentParent.fitsSystemWindows = false
+                        contentParent.setPadding(0, 0, 0, 0)
+                        for (i in 0 until contentParent.childCount) {
+                            val child = contentParent.getChildAt(i)
+                            child?.fitsSystemWindows = false
+                            child?.setPadding(0, 0, 0, 0)
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
+            }
+
+            val compat = androidx.core.view.WindowCompat.getInsetsController(win, win.decorView)
+            if (enabled) {
+                compat?.systemBarsBehavior =
+                    androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                compat?.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            } else {
+                compat?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val controller = win.insetsController
+                if (controller != null) {
+                    if (enabled) {
+                        controller.systemBarsBehavior =
+                            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        controller.hide(android.view.WindowInsets.Type.systemBars())
+                    } else {
+                        controller.show(android.view.WindowInsets.Type.systemBars())
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val decorView = win.decorView
+                if (enabled) {
+                    @Suppress("DEPRECATION")
+                    decorView.systemUiVisibility = (
+                        android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    decorView.systemUiVisibility = (
+                        android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    )
+                }
+            }
+            win.decorView.requestApplyInsets()
+        } catch (_: Throwable) {
+        }
     }
 
     @ReactMethod
@@ -810,62 +972,38 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
 
     @ReactMethod
     fun setImmersiveMode(enabled: Boolean) {
+        immersiveEnabled = enabled
+        cancelPendingImmersiveTasks()
         try {
             val activity = reactContext.currentActivity ?: return
             activity.runOnUiThread {
                 try {
-                    val applyImmersive: (android.view.Window?) -> Unit = { win ->
-                        if (win != null) {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                val controller = win.insetsController
-                                if (controller != null) {
-                                    if (enabled) {
-                                        controller.systemBarsBehavior =
-                                            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                                        controller.hide(android.view.WindowInsets.Type.systemBars())
-                                    } else {
-                                        controller.show(android.view.WindowInsets.Type.systemBars())
-                                    }
-                                }
-                            } else {
-                                @Suppress("DEPRECATION")
-                                val decorView = win.decorView
-                                if (enabled) {
-                                    @Suppress("DEPRECATION")
-                                    decorView.systemUiVisibility = (
-                                        android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                                            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                                            or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                                            or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
-                                    )
-                                } else {
-                                    @Suppress("DEPRECATION")
-                                    decorView.systemUiVisibility = android.view.View.SYSTEM_UI_FLAG_VISIBLE
+                    val windows = collectAllAppWindows(activity)
+                    val actWin = activity.window
+                    for (win in windows) {
+                        applyImmersiveToWindow(win, win !== actWin, enabled)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+            if (enabled) {
+                // Re-apply after orientation rotation and Modal Dialog creation settle on Android 14-16
+                val delays = longArrayOf(120L, 380L, 850L)
+                synchronized(pendingImmersiveTasks) {
+                    for (delayMs in delays) {
+                        val task = Runnable {
+                            if (immersiveEnabled) {
+                                val act = reactContext.currentActivity ?: return@Runnable
+                                val windows = collectAllAppWindows(act)
+                                val actWin = act.window
+                                for (win in windows) {
+                                    applyImmersiveToWindow(win, win !== actWin, true)
                                 }
                             }
                         }
+                        pendingImmersiveTasks.add(task)
+                        mainHandler.postDelayed(task, delayMs)
                     }
-                    applyImmersive(activity.window)
-                    try {
-                        val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-                        val wmg = wmgClass.getMethod("getInstance").invoke(null)
-                        val rootsField = wmgClass.getDeclaredField("mRoots")
-                        rootsField.isAccessible = true
-                        val roots = rootsField.get(wmg) as? List<*>
-                        roots?.forEach { root ->
-                            try {
-                                val viewField = root?.javaClass?.getDeclaredField("mView")
-                                viewField?.isAccessible = true
-                                val decor = viewField?.get(root) as? android.view.View
-                                val winField = decor?.javaClass?.getDeclaredField("mWindow")
-                                winField?.isAccessible = true
-                                applyImmersive(winField?.get(decor) as? android.view.Window)
-                            } catch (_: Throwable) {}
-                        }
-                    } catch (_: Throwable) {}
-                } catch (_: Throwable) {
                 }
             }
         } catch (_: Throwable) {
@@ -896,7 +1034,9 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                             }
                         }
                     }
-                    walkViews(activity.window?.decorView)
+                    for (win in collectAllAppWindows(activity)) {
+                        walkViews(win.decorView)
+                    }
                 } catch (_: Throwable) {
                 }
             }
@@ -1544,6 +1684,22 @@ const withNativeAdblock = (config) => {
             'android:exported': 'false',
           },
         });
+      }
+    }
+    return modConfig;
+  });
+
+  config = withAndroidStyles(config, (modConfig) => {
+    const styles = modConfig.modResults.resources?.style || [];
+    const appTheme = styles.find((s) => s.$ && s.$.name === 'AppTheme');
+    if (appTheme) {
+      appTheme.item = appTheme.item || [];
+      const cutoutKey = 'android:windowLayoutInDisplayCutoutMode';
+      const existing = appTheme.item.find((it) => it.$ && it.$.name === cutoutKey);
+      if (existing) {
+        existing._ = 'shortEdges';
+      } else {
+        appTheme.item.push({ $: { name: cutoutKey }, _: 'shortEdges' });
       }
     }
     return modConfig;

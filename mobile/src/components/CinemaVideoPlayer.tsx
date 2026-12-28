@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Platform, StatusBar, StyleSheet, View } from 'react-native';
+import { Animated, AppState, Platform, StatusBar, StyleSheet, View } from 'react-native';
 import { LumioModal } from './ui/LumioModal';
 import { useAndroidSafeInsets } from '../utils/safeArea';
 import { VideoPlayer, VideoView } from 'expo-video';
@@ -42,23 +42,22 @@ const PlayerSafeFrame: React.FC<{
   isLandscape: boolean;
   portraitSplit: boolean;
   children: React.ReactNode;
-}> = ({ isLandscape, portraitSplit, children }) => {
+}> = ({ portraitSplit, children }) => {
   const insets = useAndroidSafeInsets();
   const safePortraitBottom = Platform.OS === 'android' ? Math.max(insets.bottom, 52) : insets.bottom;
+  // In fullscreen playback (both landscape and full portrait), VideoView spans 100% edge-to-edge
+  // across the entire physical screen (including display cutouts). Only HUD controls apply safe insets.
+  // When portrait split-screen Transcript is open, pad top/bottom so the transcript drawer stays above nav bar.
   return (
     <View
       style={[
         styles.root,
-        !isLandscape
+        portraitSplit
           ? {
-              paddingTop: portraitSplit ? insets.top : 0,
+              paddingTop: insets.top,
               paddingBottom: safePortraitBottom,
             }
-          : {
-              paddingLeft: insets.left,
-              paddingRight: insets.right,
-              paddingBottom: Platform.OS === 'android' ? Math.max(insets.bottom, 0) : insets.bottom,
-            },
+          : null,
       ]}
     >
       {children}
@@ -416,21 +415,30 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     return out.length > 0 ? out : undefined;
   }, [subtitleCues, displayDuration]);
 
-  // True Android immersive sticky fullscreen: hide system status & nav bars in landscape fullscreen,
-  // and always restore them when rotating to portrait or closing the player.
+  const portraitSplit = !isLandscape && transcriptOpen;
+
+  // True Android immersive sticky fullscreen: hide status & navigation bars and extend into
+  // display cutouts across Activity + Modal Dialog windows whenever playing fullscreen.
+  // Restores system bars automatically when opening portrait split transcript or closing player.
   useEffect(() => {
-    const immersive = Boolean(request && isLandscape);
+    const immersive = Boolean(request && !portraitSplit);
     nativeBrowserBridge.setImmersiveMode(immersive);
     const reapply = immersive
       ? setTimeout(() => {
           nativeBrowserBridge.setImmersiveMode(true);
-        }, 180)
+        }, 250)
+      : null;
+    const sub = immersive
+      ? AppState.addEventListener('change', (state) => {
+          if (state === 'active') nativeBrowserBridge.setImmersiveMode(true);
+        })
       : null;
     return () => {
       if (reapply) clearTimeout(reapply);
+      sub?.remove();
       nativeBrowserBridge.setImmersiveMode(false);
     };
-  }, [request, isLandscape]);
+  }, [request, isLandscape, portraitSplit]);
 
   if (!request) return null;
 
@@ -441,7 +449,6 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     aiSubtitleTracks.length > 0 ||
       (!request.isLocalFile && Boolean(request.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0))
   );
-  const portraitSplit = !isLandscape && transcriptOpen;
   const effectiveBufferedSec = hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime;
   const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
   const loadedPct = displayDuration > 0 ? Math.min(100, Math.max(0, Math.round((effectiveBufferedSec / displayDuration) * 100))) : 0;
@@ -459,14 +466,24 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   };
 
   return (
-    <LumioModal visible animationType="fade" presentationStyle="fullScreen" statusBarTranslucent providerStyle={styles.root} onRequestClose={handleBackPress}>
-      <StatusBar hidden={isLandscape} barStyle="light-content" backgroundColor="#000000" />
+    <LumioModal
+      visible
+      animationType="fade"
+      presentationStyle="fullScreen"
+      statusBarTranslucent
+      providerStyle={styles.root}
+      onShow={() => {
+        if (!portraitSplit) nativeBrowserBridge.setImmersiveMode(true);
+      }}
+      onRequestClose={handleBackPress}
+    >
+      <StatusBar hidden={!portraitSplit} translucent backgroundColor="transparent" barStyle="light-content" />
       <PlayerSafeFrame isLandscape={isLandscape} portraitSplit={portraitSplit}>
           <View
             style={
               portraitSplit
                 ? { width: '100%', aspectRatio: 16 / 9, minHeight: 228, backgroundColor: '#000', overflow: 'hidden' }
-                : { flex: 1, width: '100%', backgroundColor: '#000', overflow: 'hidden' }
+                : { flex: 1, width: '100%', height: '100%', backgroundColor: '#000', overflow: 'hidden' }
             }
           >
             <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={aspect.key} nativeControls={false} allowsPictureInPicture={false} />
@@ -492,7 +509,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             speechMarkers={speechMarkers}
             canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
             hasActiveSubtitle={Boolean(selectedAiSubtitleId && aiCaptionsEnabled)}
-            selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} bookmarkCount={bookmarks.items.length}
+            selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} aspectLabel={aspect.label} bookmarkCount={bookmarks.items.length}
             transcriptOpen={transcriptOpen} canOpenTranscript={aiSubtitleTracks.length > 0 || Boolean(resolvedSubtitleSource && !request.isLocalFile)}
             activeSubtitleText={tracksSprites.activeSubtitleText}
             onClose={onClose} onMinimize={onMinimize ? () => onMinimize(Math.floor(displayTimeRef.current || 0)) : undefined}
@@ -519,6 +536,13 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             onTogglePlayPause={() => { try { isPlaying ? player.pause() : player.play(); } catch {} gestures.wakeHud(); }}
             onOpenAudioMenu={() => { setHelpOpen(false); setMoreMenuOpen(false); setAudioMenuOpen(true); setHudVisible(true); }}
             onCycleSpeed={() => { const nextIdx = (speedIdx + 1) % SPEED_OPTIONS.length; setSpeedIdx(nextIdx); try { player.playbackRate = SPEED_OPTIONS[nextIdx]; } catch {} gestures.wakeHud(); }}
+            onCycleAspect={() => {
+              const nextIdx = (aspectIdx + 1) % ASPECT_OPTIONS.length;
+              setAspectIdx(nextIdx);
+              flashBanner('audio', `Screen: ${ASPECT_OPTIONS[nextIdx].label}`);
+              clearBannerSoon(900);
+              gestures.wakeHud();
+            }}
             onScrubStart={gestures.handleScrubStart} onScrubEnd={gestures.handleScrubEnd} onScrubCancel={gestures.handleScrubCancel}
           />
         </View>

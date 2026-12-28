@@ -120,8 +120,28 @@ test('Regression: native Android plugin provides setWebViewsPaused and setImmers
   );
   assert.match(
     src,
+    /ReactModalHostView/,
+    'Native plugin must walk public ReactModalHostView.dialog windows (Android 15/16 safe without hidden API reflection)'
+  );
+  assert.match(
+    src,
+    /LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS/,
+    'setImmersiveMode must extend video into display cutouts on Android 11+'
+  );
+  assert.match(
+    src,
+    /isNavigationBarContrastEnforced\s*=\s*false/,
+    'setImmersiveMode must disable Android nav bar contrast scrim'
+  );
+  assert.match(
+    src,
+    /windowLayoutInDisplayCutoutMode/,
+    'withAndroidStyles must set windowLayoutInDisplayCutoutMode on AppTheme'
+  );
+  assert.match(
+    src,
     /WindowManagerGlobal/,
-    'Native plugin must traverse WindowManagerGlobal so Modal Dialog windows also enter immersive / pause WebViews'
+    'Native plugin must retain WindowManagerGlobal fallback for non-React dialogs on Android <= 14'
   );
 });
 
@@ -165,6 +185,8 @@ test('Regression: CinemaVideoPlayer enforces immersive fullscreen, portrait dete
   assert.match(player, /useState\(\(\)\s*=>\s*!isPortraitVideoRequest\(request\)\)/, 'CinemaVideoPlayer must initialize orientation from isPortraitVideoRequest');
   assert.match(player, /nativeBrowserBridge\.setImmersiveMode\(immersive\)/, 'CinemaVideoPlayer must toggle native immersive mode');
   assert.match(player, /nativeBrowserBridge\.setImmersiveMode\(false\)/, 'CinemaVideoPlayer must always restore system bars on cleanup');
+  assert.match(player, /onShow=\{\(\) => \{[\s\S]*?setImmersiveMode\(true\)/, 'CinemaVideoPlayer must re-apply immersive mode on Modal onShow');
+  assert.match(player, /onCycleAspect=/, 'CinemaVideoPlayer must expose 1-tap Fit/Fill/Stretch aspect toggle on HUD');
 
   const safeFrameBlock = player.match(/<PlayerSafeFrame[\s\S]*?<VideoView/);
   assert.ok(safeFrameBlock, 'CinemaVideoPlayer must wrap VideoView inside PlayerSafeFrame');
@@ -172,6 +194,13 @@ test('Regression: CinemaVideoPlayer enforces immersive fullscreen, portrait dete
     safeFrameBlock[0],
     /StyleSheet\.absoluteFill/,
     'Outer video container inside PlayerSafeFrame must NOT use StyleSheet.absoluteFill (breaks Pixel 10 safe-area padding)'
+  );
+  const safeFrameDecl = player.match(/const PlayerSafeFrame[\s\S]*?\n\};/);
+  assert.ok(safeFrameDecl, 'PlayerSafeFrame component must exist');
+  assert.doesNotMatch(
+    safeFrameDecl[0],
+    /paddingLeft:\s*insets\.left|paddingRight:\s*insets\.right/,
+    'PlayerSafeFrame must NOT inset VideoView horizontally (causes letterboxed cutout/nav bars in fullscreen)'
   );
 });
 

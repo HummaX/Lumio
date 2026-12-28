@@ -72,6 +72,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
   const [localThumbs, setLocalThumbs] = useState<Record<string, string>>({});
   const [notifOpen, setNotifOpen] = useState(false);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [refreshingQueue, setRefreshingQueue] = useState(false);
 
   useEffect(() => {
     if (initialSubTab) {
@@ -313,7 +314,7 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                   <View style={styles.summaryIcon}>
                     <Smartphone size={14} color="#34d399" />
                   </View>
-                  <Text style={styles.summaryText}>
+                  <Text numberOfLines={1} style={[styles.summaryText, { flexShrink: 1 }]}>
                     {phoneSummary.savedCount} saved offline · {formatBytes(phoneSummary.totalSavedBytes)}
                   </Text>
                 </View>
@@ -508,8 +509,15 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
-              refreshing={false}
-              onRefresh={() => loadServerTransfers()}
+              refreshing={refreshingQueue}
+              onRefresh={async () => {
+                setRefreshingQueue(true);
+                try {
+                  await loadServerTransfers();
+                } finally {
+                  setRefreshingQueue(false);
+                }
+              }}
               tintColor="#38bdf8"
               colors={['#38bdf8']}
             />
@@ -667,7 +675,17 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                             ? `${media.resolution_tag || 'HD'} · ${formatBytes(media.file_size_bytes)}`
                             : formatBytes(item.total_bytes),
                           videoId: vid,
+                          subtitleSource: {
+                            sourceType:
+                              media?.is_hidden || item.children?.some((c) => Boolean(c.is_hidden))
+                                ? 'vault'
+                                : 'local',
+                            sourceId: vid,
+                          },
                           resumeSeconds: media ? Number(media.last_position_seconds || 0) : 0,
+                          durationSeconds: media ? Number(media.duration_seconds || 0) || undefined : undefined,
+                          width: media?.width || null,
+                          height: media?.height || null,
                           isCloudStream: false,
                           fileSizeBytes: Number(media?.file_size_bytes || item.total_bytes || 0),
                           downloadUrl: api.getDeviceDownloadUrl(vid),

@@ -196,9 +196,13 @@ export function useCinemaLibrary({ isActive, isAdmin = false, onLaunchPlayer, on
           resumeSeconds: resumeSec ?? Number(v.last_position_seconds || 0),
           durationSeconds: Number(v.duration_seconds || 0) || undefined,
           posterUrl: resolveAbsoluteUrl(serverBase, v.poster_url),
+          width: v.width || null,
+          height: v.height || null,
           isLocalFile: true,
           isCloudStream: false,
           fileSizeBytes: Number(offline.totalBytes || offline.downloadedBytes || v.file_size_bytes || 0),
+          audioTracks: v.audio_tracks || [],
+          subtitleTracks: v.subtitle_tracks || [],
         });
         return;
       }

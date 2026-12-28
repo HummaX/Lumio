@@ -191,7 +191,7 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
             setIndex((i) => (i - 1 + playable.length) % playable.length);
           }
         }}
-        className="dc-theater-player relative rounded-3xl overflow-hidden bg-black border border-violet-400/25 aspect-[9/14] max-h-[75vh] mx-auto flex items-center justify-center shadow-[0_28px_72px_-20px_rgba(0,0,0,0.92),0_0_44px_-18px_rgba(139,92,246,0.38)]"
+        className="dc-theater-player relative rounded-3xl overflow-hidden bg-black border border-violet-400/25 aspect-[9/14] max-h-[75dvh] mx-auto flex items-center justify-center shadow-[0_28px_72px_-20px_rgba(0,0,0,0.92),0_0_44px_-18px_rgba(139,92,246,0.38)]"
       >
         <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[10px] font-bold uppercase tracking-wider text-violet-200">

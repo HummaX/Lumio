@@ -67,6 +67,18 @@ export const DriveMoveModal: React.FC<DriveMoveModalProps> = ({
     loadFolders('root');
   }, [isOpen, targetKey, loadFolders]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen || targets.length === 0) return null;
 
   const enterFolder = (folder: DriveBrowserItem) => {

@@ -1,4 +1,4 @@
-import { Dimensions, Platform, StatusBar } from 'react-native';
+import { Dimensions, Platform, StatusBar, useWindowDimensions } from 'react-native';
 import { initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export interface SafeInsets {
@@ -33,21 +33,15 @@ function estimateAndroidNavBarHeight(statusBarHeight: number): number {
 /**
  * Android 15/16 (Pixel 10) edge-to-edge safe-area helper.
  * Guarantees accurate top/bottom insets even inside secondary React Native Modal windows
- * and with Android 3-button navigation bars (~48dp).
+ * and updates live across portrait/landscape rotation.
  */
 export function useAndroidSafeInsets(): SafeInsets {
   const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
   const initInsets = initialWindowMetrics?.insets;
   const androidStatusBar = Platform.OS === 'android' ? Number(StatusBar.currentHeight || 0) : 0;
 
-  const isPortrait = (() => {
-    try {
-      const scr = Dimensions.get('screen');
-      return scr.height >= scr.width;
-    } catch {
-      return true;
-    }
-  })();
+  const isPortrait = winH >= winW;
 
   if (Platform.OS === 'android') {
     if (insets.top > rememberedAndroidTop) rememberedAndroidTop = insets.top;
@@ -63,10 +57,10 @@ export function useAndroidSafeInsets(): SafeInsets {
   const fallbackBottom =
     Platform.OS === 'android'
       ? isPortrait
-        ? knownPortraitBottom >= 24
+        ? knownPortraitBottom >= 16
           ? knownPortraitBottom
           : 48
-        : Math.max(insets.bottom, 16)
+        : Math.max(insets.bottom, 12)
       : 0;
 
   return {

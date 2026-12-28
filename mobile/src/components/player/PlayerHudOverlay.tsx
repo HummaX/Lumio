@@ -238,9 +238,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
                   {loadingSubtitle
                     ? '...'
                     : isNarrow
-                      ? selectedSubtitleTrack !== null || hasActiveSubtitle
-                        ? 'CC'
-                        : 'CC'
+                      ? 'CC'
                       : selectedSubtitleTrack !== null || hasActiveSubtitle
                         ? 'CC On'
                         : 'Audio & CC'}

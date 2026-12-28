@@ -41,7 +41,13 @@ export function useTransfersSSE({ enabled, includeHidden = false, onTransferRead
         activeIdsRef.current.add(tid);
       } else if (t.status === 'LOCAL_READY' && activeIdsRef.current.has(tid)) {
         activeIdsRef.current.delete(tid);
-        if (t.source !== 'SUBTITLE_AI') {
+        if (t.source === 'SUBTITLE_AI') {
+          const label = t.title && t.title.startsWith('Subtitles:') ? t.title : `Subtitles: ${t.title || 'Ready'}`;
+          if (!notifiedPacks.has(tid)) {
+            notifiedPacks.add(tid);
+            readyLabels.push(label);
+          }
+        } else {
           const { key: packKey, title: packTitle } = getTransferPackKey(t);
           const label = packTitle || t.title || 'Media';
           const dedupeKey = packKey || tid;

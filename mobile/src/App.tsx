@@ -7,7 +7,7 @@ import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-nati
 import { ArrowDownToLine, Cloud, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
 import { AppTab, PlayerLaunchRequest, UserSession, VideoItem } from './types';
 import { api, setApiUnauthorizedHandler } from './services/api';
-import { loadAuthSession } from './services/authStorage';
+import { getAuthToken, loadAuthSession } from './services/authStorage';
 import { getServerUrl, loadServerUrl } from './services/serverConfig';
 import { downloadManager, useDownloads } from './services/downloadManager';
 import { transferStream, useServerTransfers } from './services/transferStream';
@@ -37,6 +37,7 @@ import { RGScreen } from './screens/RGScreen';
 import { BrowserScreen } from './screens/BrowserScreen';
 import { DownloadsScreen } from './screens/DownloadsScreen';
 import { FONTS, TABULAR_NUMS, useAppFonts } from './theme/typography';
+import { MIDNIGHT } from './theme/palette';
 import { useAndroidSafeInsets } from './utils/safeArea';
 import { emitModalToast } from './services/modalToastBus';
 
@@ -147,7 +148,15 @@ const RootSafeShell: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const insets = useAndroidSafeInsets();
   return (
     <SafeAreaView
-      style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+      style={[
+        styles.root,
+        {
+          paddingTop: insets.top,
+          paddingBottom: insets.bottom,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
       edges={[]}
     >
       {children}
@@ -229,12 +238,20 @@ export default function App() {
     setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
   }, [tabPopAnim]);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const notify = useCallback((msg: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast(msg);
     emitModalToast(msg);
-    setTimeout(() => {
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
       setToast((cur) => (cur === msg ? null : cur));
     }, 3200);
+  }, []);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   const resetSessionState = useCallback(() => {
@@ -676,13 +693,24 @@ export default function App() {
                   style={styles.miniPlayerHit}
                   activeOpacity={0.85}
                 >
-                  {minimizedPlayer.posterUrl ? (
-                    <Image
-                      source={{ uri: minimizedPlayer.posterUrl }}
-                      style={styles.miniPoster}
-                      resizeMode="cover"
-                    />
-                  ) : (
+                  {minimizedPlayer.posterUrl ? (() => {
+                    const miniToken = getAuthToken();
+                    const miniBase = getServerUrl();
+                    return (
+                      <ExpoImage
+                        source={{
+                          uri: minimizedPlayer.posterUrl,
+                          headers:
+                            miniToken && miniBase && minimizedPlayer.posterUrl.startsWith(miniBase)
+                              ? { Authorization: `Bearer ${miniToken}` }
+                              : undefined,
+                        }}
+                        style={styles.miniPoster}
+                        contentFit="cover"
+                        cachePolicy="memory-disk"
+                      />
+                    );
+                  })() : (
                     <View style={styles.miniPosterFallback}>
                       <Play size={14} color="#38bdf8" fill="#38bdf8" />
                     </View>
@@ -933,10 +961,10 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#090a0c' },
+  root: { flex: 1, backgroundColor: MIDNIGHT.bg },
   content: { flex: 1 },
   tabBarOuter: {
-    backgroundColor: '#090a0c',
+    backgroundColor: MIDNIGHT.bg,
     paddingHorizontal: 10,
     paddingTop: 6,
     paddingBottom: 10,

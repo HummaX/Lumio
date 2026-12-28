@@ -269,9 +269,19 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     wakeHud: gestures.wakeHud, flashBanner, clearBannerSoon,
   });
 
-  const resolvedSubtitleSource =
-    request?.subtitleSource ||
-    (request?.videoId ? { sourceType: 'local' as const, sourceId: request.videoId } : null);
+  const reqSubType = request?.subtitleSource?.sourceType;
+  const reqSubId = request?.subtitleSource?.sourceId;
+  const reqSubAcct = request?.subtitleSource?.accountId;
+  const reqVideoId = request?.videoId;
+  const resolvedSubtitleSource = useMemo(() => {
+    if (reqSubType && reqSubId) {
+      return { sourceType: reqSubType, sourceId: reqSubId, accountId: reqSubAcct };
+    }
+    if (reqVideoId) {
+      return { sourceType: 'local' as const, sourceId: reqVideoId };
+    }
+    return null;
+  }, [reqSubType, reqSubId, reqSubAcct, reqVideoId]);
 
   const aiTrackSeqRef = useRef(0);
 
@@ -483,7 +493,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             canOpenTrackMenu={canOpenTrackMenu} loadingSubtitle={loadingSubtitle} selectedSubtitleTrack={selectedSubtitleTrack}
             hasActiveSubtitle={Boolean(selectedAiSubtitleId && aiCaptionsEnabled)}
             selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} bookmarkCount={bookmarks.items.length}
-            transcriptOpen={transcriptOpen} canOpenTranscript={aiSubtitleTracks.length > 0}
+            transcriptOpen={transcriptOpen} canOpenTranscript={aiSubtitleTracks.length > 0 || Boolean(resolvedSubtitleSource && !request.isLocalFile)}
             activeSubtitleText={tracksSprites.activeSubtitleText}
             onClose={onClose} onMinimize={onMinimize ? () => onMinimize(Math.floor(displayTimeRef.current || 0)) : undefined}
             onOpenBookmarks={() => {
@@ -526,6 +536,10 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             if (nextTracks.length > 0) {
               setSelectedAiSubtitleId(nextTracks[0].track_id);
               setAiCaptionsEnabled(true);
+            } else {
+              setSelectedAiSubtitleId(null);
+              setAiCaptionsEnabled(false);
+              setSubtitleCues([]);
             }
           }}
           onSyncCuesToPlayer={handleSyncAiCues}

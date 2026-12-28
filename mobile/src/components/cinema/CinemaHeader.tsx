@@ -61,13 +61,13 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
     <View style={styles.controls}>
       {/* Row 1: Editorial Title + Compact Action Ring */}
       <View style={styles.header}>
-        <View style={styles.brandRow}>
+        <View style={[styles.brandRow, { flex: 1, minWidth: 0 }]}>
           <View style={styles.logoBox}>
             <BrandLogo size={18} />
           </View>
-          <View>
-            <Text style={styles.brandEyebrow}>LUMIO ATELIER</Text>
-            <Text style={styles.brandTitle}>Showcase</Text>
+          <View style={{ flexShrink: 1, minWidth: 0 }}>
+            <Text numberOfLines={1} style={styles.brandEyebrow}>LUMIO ATELIER</Text>
+            <Text numberOfLines={1} style={styles.brandTitle}>Showcase</Text>
           </View>
         </View>
 

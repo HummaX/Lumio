@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import {
   Captions,
@@ -127,7 +127,7 @@ export const VaultActionSheets: React.FC<VaultActionSheetsProps> = ({
               </TouchableOpacity>
             </View>
 
-            <View style={sheetStyles.actions}>
+            <ScrollView bounces={false} showsVerticalScrollIndicator={false} contentContainerStyle={sheetStyles.actions}>
               <TouchableOpacity
                 onPress={() => onPlay(actionItem)}
                 style={sheetStyles.primaryBtn}
@@ -225,7 +225,7 @@ export const VaultActionSheets: React.FC<VaultActionSheetsProps> = ({
                 </View>
                 <Text style={[sheetStyles.rowText, { color: '#fecdd3' }]}>Delete from Vault</Text>
               </TouchableOpacity>
-            </View>
+            </ScrollView>
           </View>
         </View>
       )}
@@ -294,6 +294,7 @@ const sheetStyles = StyleSheet.create({
     borderColor: 'rgba(167, 139, 250, 0.3)',
     paddingHorizontal: 18,
     paddingTop: 10,
+    maxHeight: '86%',
     gap: 14,
     shadowColor: '#000000',
     shadowOpacity: 0.65,

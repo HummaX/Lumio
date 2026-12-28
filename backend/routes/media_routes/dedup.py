@@ -140,20 +140,29 @@ async def deduplicate_library(
             if not dup_id:
                 continue
             dup_path = str(dup.get("local_path") or "").strip()
+            await repo.delete_video(dup_id)
             if dup_path and dup_path != keeper_path:
                 try:
-                    cand = validate_storage_path(dup_path, storage_dir=app_settings.storage_dir)
-                    if cand.is_file():
-                        cand.unlink(missing_ok=True)
+                    from .cache_helpers import safe_unlink_local_path_if_unreferenced
+                    await safe_unlink_local_path_if_unreferenced(
+                        repo,
+                        app_settings,
+                        deleted_video_id=dup_id,
+                        local_path=dup_path,
+                    )
                 except Exception:
                     pass
-            await repo.delete_video(dup_id)
             _cleanup_video_disk_artifacts(app_settings, dup_id)
             removed_ids.append(dup_id)
 
     if removed_ids:
         try:
             await remove_videos_from_all_continue_watching(repo, set(removed_ids))
+        except Exception:
+            pass
+        try:
+            from backend.subtitle_queue import delete_tracks_for_source
+            await delete_tracks_for_source(repo, set(removed_ids))
         except Exception:
             pass
         invalidate_storage_cache()

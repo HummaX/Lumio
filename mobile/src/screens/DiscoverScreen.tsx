@@ -982,7 +982,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(34,197,94,0.35)',
   },
-  inLibText: { color: '#a5b4fc', fontSize: 11, fontWeight: '700' },
+  inLibText: { color: '#6ee7b7', fontSize: 11, fontWeight: '700' },
   inLibPlayChip: {
     flexDirection: 'row',
     alignItems: 'center',

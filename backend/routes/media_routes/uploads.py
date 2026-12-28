@@ -231,11 +231,15 @@ async def upload_local_video_to_drive(
             detail="Google Drive is not configured. Open Google Drive and sign in first.",
         )
 
-    # Live Google Drive verification: if MongoDB says this video is already on Drive, check Drive LIVE!
-    # If the file was deleted or trashed on Google Drive (even outside Lumio), clear the stale link and re-upload.
+    # Live Google Drive verification: if MongoDB says this video is already on the SAME target Drive account,
+    # check Drive LIVE! If the file was deleted or trashed on Drive, clear the stale link and re-upload.
     force_upload = bool(payload.force) if payload else False
     existing_drive_id = str(video.get("drive_file_id") or "").strip()
-    if existing_drive_id and not force_upload:
+    existing_drive_acct = str(video.get("drive_account_id") or "").strip()
+    same_target_acct = (
+        (not req_acct or req_acct == "primary") and (not existing_drive_acct or existing_drive_acct == "primary")
+    ) or (bool(req_acct) and req_acct == existing_drive_acct)
+    if existing_drive_id and not force_upload and same_target_acct:
         try:
             try:
                 from backend.drive_manager import check_drive_file_alive

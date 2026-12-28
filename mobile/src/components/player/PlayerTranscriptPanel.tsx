@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   FlatList,
+  KeyboardAvoidingView,
+  Platform,
   Share,
   StyleSheet,
   Text,
@@ -428,7 +430,9 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
   const drawerWidth = Math.min(340, Math.max(260, Math.round(winW * 0.44)));
 
   return (
-    <View
+    <KeyboardAvoidingView
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      enabled={isLandscape && searchOpen}
       style={[
         isLandscape
           ? [
@@ -692,7 +696,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
           )}
         </View>
       )}
-    </View>
+    </KeyboardAvoidingView>
   );
 };
 

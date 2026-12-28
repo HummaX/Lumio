@@ -1,8 +1,9 @@
 import { StyleSheet } from 'react-native';
 import { FONTS, TABULAR_NUMS } from '../../theme/typography';
+import { MIDNIGHT } from '../../theme/palette';
 
 export const cinemaStyles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#090a0b' },
+  root: { flex: 1, backgroundColor: MIDNIGHT.bg },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

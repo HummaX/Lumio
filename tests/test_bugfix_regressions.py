@@ -2189,6 +2189,71 @@ class BugfixRegressionTests(unittest.TestCase):
                 self.assertEqual(doc_now["source"], "LOCAL")
                 self.assertIsNone(doc_now.get("drive_file_id"))
 
+    def test_drive_stream_cache_invalidate_and_subtitle_backup_does_not_overwrite_regenerated(self):
+        from backend.drive_stream_cache import DriveStreamAccelerator
+        from backend.subtitle_queue import backup_vault_subtitle_to_drive, list_tracks_for_source, upsert_subtitle_track
+
+        accel = DriveStreamAccelerator()
+        fake_prov = object()
+        pkey = accel._provider_key(fake_prov)
+        accel._meta_cache[(pkey, "gd_del_1")] = (9999999999.0, {"name": "Old.mp4"})
+        accel._store_block(pkey, "gd_del_1", 0, b"12345")
+        accel.invalidate_file("gd_del_1")
+        self.assertEqual(len(accel._meta_cache), 0)
+        self.assertEqual(len(accel._blocks), 0)
+        self.assertEqual(accel._cache_bytes, 0)
+
+        # Ensure finishing a Vault subtitle backup updates drive_vtt_file_id in-place without wiping regenerated track
+        sub_dir = self.storage / "subtitles" / "vault"
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        vtt_old = sub_dir / "tr_old_b.vtt"
+        vtt_new = sub_dir / "tr_new_b.vtt"
+        vtt_old.write_text("WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nOld\n", encoding="utf-8")
+        vtt_new.write_text("WEBVTT\n\n00:00:00.500 --> 00:00:01.000\nNew\n", encoding="utf-8")
+        old_doc = {
+            "track_id": "tr_old_b",
+            "owner_username": "admin",
+            "source_type": "vault",
+            "source_id": "vid-race-1",
+            "language": "en",
+            "task": "transcribe",
+            "label": "English",
+            "vtt_path": str(vtt_old),
+            "srt_path": str(sub_dir / "tr_old_b.srt"),
+            "cue_count": 1,
+        }
+        new_doc = {
+            "track_id": "tr_new_b",
+            "owner_username": "admin",
+            "source_type": "vault",
+            "source_id": "vid-race-1",
+            "language": "en",
+            "task": "transcribe",
+            "label": "English",
+            "vtt_path": str(vtt_new),
+            "srt_path": str(sub_dir / "tr_new_b.srt"),
+            "cue_count": 1,
+        }
+        asyncio.run(upsert_subtitle_track(self.repo, new_doc))
+
+        class _SubDriveProv:
+            async def find_or_create_folder(self, name):
+                return "fld_sub_vault"
+
+            async def upload_file(self, *args, **kwargs):
+                return {"id": "gd_vtt_old_99"}
+
+            async def close(self):
+                pass
+
+        with patch("backend.transfer_jobs.build_cloud_provider", new=AsyncMock(return_value=_SubDriveProv())):
+            asyncio.run(backup_vault_subtitle_to_drive(self.repo, old_doc))
+
+        # Regenerated track `tr_new_b` MUST still be intact and untouched!
+        tracks = asyncio.run(list_tracks_for_source(self.repo, source_type="vault", source_id="vid-race-1", is_admin=True))
+        self.assertEqual([t["track_id"] for t in tracks], ["tr_new_b"])
+        self.assertTrue(vtt_new.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

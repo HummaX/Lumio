@@ -568,10 +568,28 @@ async def backup_vault_subtitle_to_drive(repo: Any, track_doc: Dict[str, Any]) -
         res = await provider.upload_file(vtt_p, filename=sub_name, folder_id=folder_id, mime_type="text/vtt")
         fid = str((res or {}).get("id") or "").strip()
         if fid:
-            updated = dict(track_doc)
-            updated["drive_vtt_file_id"] = fid
-            updated["drive_folder"] = "SubtitleVault"
-            await upsert_subtitle_track(repo, updated)
+            col = getattr(repo, "subtitle_tracks_col", None) if repo is not None else None
+            tid = str(track_doc.get("track_id") or "")
+            if col is not None and tid:
+                try:
+                    await col.update_one(
+                        {"track_id": tid},
+                        {"$set": {"drive_vtt_file_id": fid, "drive_folder": "SubtitleVault"}},
+                    )
+                except Exception:
+                    pass
+            else:
+                async with _TRACKS_LOCK:
+                    tracks = await load_subtitle_tracks(repo)
+                    changed = False
+                    for t in tracks:
+                        if t.get("track_id") == tid:
+                            t["drive_vtt_file_id"] = fid
+                            t["drive_folder"] = "SubtitleVault"
+                            changed = True
+                            break
+                    if changed:
+                        await save_subtitle_tracks(repo, tracks)
             logger.info("Backed up Vault subtitle '%s' to Google Drive SubtitleVault (%s)", sub_name, fid)
             return fid
     except Exception as exc:
@@ -588,14 +606,17 @@ async def backup_vault_subtitle_to_drive(repo: Any, track_doc: Dict[str, Any]) -
 async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
     """Atomically replace any existing track for the same (source, task) and persist."""
     track_doc = _attach_db_subtitle_content(track_doc)
+    is_drive_src = str(track_doc.get("source_type") or "").strip().lower() == "drive"
     col = getattr(repo, "subtitle_tracks_col", None) if repo is not None else None
     if col is not None:
         try:
-            match_q = {
+            match_q: Dict[str, Any] = {
                 "source_type": track_doc["source_type"],
                 "source_id": track_doc["source_id"],
                 "task": track_doc["task"],
             }
+            if is_drive_src and track_doc.get("owner_username"):
+                match_q["owner_username"] = track_doc["owner_username"]
             old_docs = await col.find(match_q, {"_id": 0}).to_list(length=50)
             for old in old_docs:
                 if old.get("track_id") == track_doc.get("track_id"):
@@ -617,10 +638,12 @@ async def upsert_subtitle_track(repo: Any, track_doc: Dict[str, Any]) -> None:
         tracks = await load_subtitle_tracks(repo)
         kept: List[Dict[str, Any]] = []
         for old in tracks:
+            same_owner = (not is_drive_src) or (old.get("owner_username") == track_doc.get("owner_username"))
             if (
                 old.get("source_type") == track_doc["source_type"]
                 and old.get("source_id") == track_doc["source_id"]
                 and old.get("task") == track_doc["task"]
+                and same_owner
             ):
                 if old.get("track_id") != track_doc.get("track_id"):
                     for key in ("srt_path", "vtt_path"):
@@ -834,6 +857,7 @@ class SubtitleQueueManager:
         self._wake_event = asyncio.Event()
         self._circuit_open_until: float = 0.0
         self._circuit_reason: str = ""
+        self._bg_tasks: Set[asyncio.Task[Any]] = set()
 
     def _get_extract_sem(self) -> asyncio.Semaphore:
         if self._extract_sem is None:
@@ -999,7 +1023,7 @@ class SubtitleQueueManager:
                 except Exception:
                     pass
 
-    def _schedule_evict_transfer(self, app: Any, job_id: str, delay: float = 1.5) -> None:
+    def _schedule_evict_transfer(self, app: Any, job_id: str, delay: float = 6.0) -> None:
         """Evict a finished/failed Colab job from active transfers once moved to Server Notifications."""
         if not job_id or app is None:
             return
@@ -1018,7 +1042,9 @@ class SubtitleQueueManager:
                     pass
 
         try:
-            asyncio.create_task(_evict())
+            t = asyncio.create_task(_evict())
+            self._bg_tasks.add(t)
+            t.add_done_callback(self._bg_tasks.discard)
         except RuntimeError:
             pass
 
@@ -1693,7 +1719,9 @@ class SubtitleQueueManager:
 
                         await upsert_subtitle_track(repo, track_doc)
                         if str(track_doc.get("source_type") or "").lower() == "vault":
-                            asyncio.create_task(backup_vault_subtitle_to_drive(repo, dict(track_doc)))
+                            bt = asyncio.create_task(backup_vault_subtitle_to_drive(repo, dict(track_doc)))
+                            self._bg_tasks.add(bt)
+                            bt.add_done_callback(self._bg_tasks.discard)
 
                         job["status"] = "LOCAL_READY"
                         job["gpu_tier"] = actual_gpu

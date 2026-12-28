@@ -179,6 +179,7 @@ async def rename_account_drive_file(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    drive_stream_accelerator.invalidate_file(file_id)
     try:
         repo = getattr(request.app.state, "repository", None) or get_repository()
         existing = await repo.get_by_drive_id(file_id, owner_username=current_user["username"])
@@ -276,38 +277,124 @@ async def restore_account_drive_file(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+async def _collect_drive_descendant_ids(
+    provider: Any,
+    file_ids: List[str],
+    *,
+    max_depth: int = 2,
+    max_items: int = 400,
+) -> List[str]:
+    """Expand any Drive folder IDs into their descendant file IDs before trashing/deleting."""
+    all_ids: List[str] = list(dict.fromkeys(str(f or "").strip() for f in file_ids if str(f or "").strip()))
+    seen = set(all_ids)
+    try:
+        try:
+            from backend.drive_transfer import DRIVE_FOLDER_MIME, _drive_api_request, _escape_drive_q
+        except ImportError:
+            from drive_transfer import DRIVE_FOLDER_MIME, _drive_api_request, _escape_drive_q  # type: ignore
+    except Exception:
+        return all_ids
+
+    frontier = list(all_ids)
+    for _depth in range(max_depth):
+        if not frontier or len(all_ids) >= max_items:
+            break
+        next_folders: List[str] = []
+        for parent_id in frontier[:20]:
+            try:
+                resp = await _drive_api_request(
+                    provider,
+                    "GET",
+                    f"{provider.DRIVE_API_BASE}/files",
+                    params={
+                        "q": f"'{_escape_drive_q(parent_id)}' in parents and trashed = false",
+                        "fields": "files(id, mimeType)",
+                        "pageSize": 200,
+                        "supportsAllDrives": "true",
+                        "includeItemsFromAllDrives": "true",
+                    },
+                )
+                children = (resp.json() or {}).get("files") or []
+                for ch in children:
+                    cid = str(ch.get("id") or "").strip()
+                    if not cid or cid in seen:
+                        continue
+                    seen.add(cid)
+                    all_ids.append(cid)
+                    if ch.get("mimeType") == DRIVE_FOLDER_MIME:
+                        next_folders.append(cid)
+                    if len(all_ids) >= max_items:
+                        break
+            except Exception:
+                continue
+        frontier = next_folders
+    return all_ids
+
+
 async def _detach_deleted_drive_files_from_catalog(
     repo: Any,
     username: str,
     file_ids: List[str],
 ) -> int:
-    """Immediately sync local Library/Vault records when their Google Drive backup is trashed or deleted."""
-    clean_ids = [str(fid or "").strip() for fid in (file_ids or []) if str(fid or "").strip()]
-    if not clean_ids or repo is None:
+    """Immediately sync ALL matching local Library/Vault records & stream cache when Drive backups are deleted."""
+    clean_ids = list(dict.fromkeys(str(fid or "").strip() for fid in (file_ids or []) if str(fid or "").strip()))
+    if not clean_ids:
         return 0
-    updated = 0
     for fid in clean_ids:
+        drive_stream_accelerator.invalidate_file(fid)
+    if repo is None:
+        return 0
+
+    clean_set = set(clean_ids)
+    matched_docs: List[Dict[str, Any]] = []
+    videos_col = getattr(repo, "videos_col", None)
+    if videos_col is not None:
         try:
-            existing = await repo.get_by_drive_id(fid, owner_username=username)
-            if existing is None:
-                existing = await repo.get_by_drive_id(fid, owner_username=None)
-            if existing:
-                if str(existing.get("status") or "").upper() == "REMOTE_ONLY":
-                    await repo.delete_video(existing["video_id"])
-                else:
-                    await repo.update_video(
-                        existing["video_id"],
-                        {
-                            "source": "LOCAL",
-                            "drive_file_id": None,
-                            "drive_account_id": None,
-                            "drive_account_email": None,
-                        },
-                    )
-                updated += 1
+            cursor = videos_col.find({"drive_file_id": {"$in": clean_ids}}, {"_id": 0})
+            matched_docs = [dict(d) for d in await cursor.to_list(length=500)]
+        except Exception:
+            matched_docs = []
+    else:
+        try:
+            all_vids, _ = await repo.list_videos(skip=0, limit=50000, include_hidden=True, include_unowned=True)
+            matched_docs = [dict(v) for v in all_vids if str(v.get("drive_file_id") or "").strip() in clean_set]
+        except Exception:
+            for fid in clean_ids:
+                existing = await repo.get_by_drive_id(fid, owner_username=username) or await repo.get_by_drive_id(fid, owner_username=None)
+                if existing:
+                    matched_docs.append(existing)
+
+    updated = 0
+    deleted_remote_ids: set[str] = set()
+    for doc in matched_docs:
+        vid = str(doc.get("video_id") or "")
+        if not vid:
+            continue
+        try:
+            if str(doc.get("status") or "").upper() == "REMOTE_ONLY":
+                await repo.delete_video(vid)
+                deleted_remote_ids.add(vid)
+            else:
+                await repo.update_video(
+                    vid,
+                    {
+                        "source": "LOCAL",
+                        "drive_file_id": None,
+                        "drive_account_id": None,
+                        "drive_account_email": None,
+                    },
+                )
+            updated += 1
         except Exception:
             pass
-    # Also detach any SubtitleVault backup link pointing at these deleted Drive file IDs
+
+    if deleted_remote_ids:
+        try:
+            from backend.routes.client_sessions import remove_videos_from_all_continue_watching
+            await remove_videos_from_all_continue_watching(repo, deleted_remote_ids)
+        except Exception:
+            pass
+
     sub_col = getattr(repo, "subtitle_tracks_col", None)
     if sub_col is not None:
         try:
@@ -330,8 +417,13 @@ async def delete_account_drive_file(
 ) -> Dict[str, Any]:
     """Trash (or permanently delete) a file or folder inside a connected Google Drive account."""
     _assert_drive_perm(current_user)
+    expanded_ids = [file_id]
     try:
         provider = await _get_cached_account_provider(request, current_user["username"], account_id)
+        try:
+            expanded_ids = await _collect_drive_descendant_ids(provider, [file_id])
+        except Exception:
+            expanded_ids = [file_id]
         result = await delete_drive_item(provider, file_id, permanent=permanent)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -342,7 +434,7 @@ async def delete_account_drive_file(
 
     try:
         repo = getattr(request.app.state, "repository", None) or get_repository()
-        await _detach_deleted_drive_files_from_catalog(repo, current_user["username"], [file_id])
+        await _detach_deleted_drive_files_from_catalog(repo, current_user["username"], expanded_ids)
     except Exception:
         pass
     return result
@@ -356,13 +448,36 @@ async def empty_account_drive_trash(
 ) -> Dict[str, Any]:
     """Permanently empty all trashed files for this Google Drive account."""
     _assert_drive_perm(current_user)
+    trashed_ids: List[str] = []
     try:
         provider = await _get_cached_account_provider(request, current_user["username"], account_id)
-        return await empty_drive_trash(provider)
+        try:
+            try:
+                from backend.drive_transfer import _drive_api_request
+            except ImportError:
+                from drive_transfer import _drive_api_request  # type: ignore
+            t_resp = await _drive_api_request(
+                provider,
+                "GET",
+                f"{provider.DRIVE_API_BASE}/files",
+                params={"q": "trashed = true", "fields": "files(id)", "pageSize": 500},
+            )
+            trashed_ids = [str(f.get("id") or "") for f in ((t_resp.json() or {}).get("files") or []) if f.get("id")]
+        except Exception:
+            trashed_ids = []
+        res = await empty_drive_trash(provider)
     except (KeyError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if trashed_ids:
+        try:
+            repo = getattr(request.app.state, "repository", None) or get_repository()
+            await _detach_deleted_drive_files_from_catalog(repo, current_user["username"], trashed_ids)
+        except Exception:
+            pass
+    return res
 
 
 @router.post("/accounts/{account_id}/batch")
@@ -374,8 +489,15 @@ async def run_account_drive_batch_action(
 ) -> Dict[str, Any]:
     """Execute a concurrent batch action (star, unstar, trash, restore, delete, move, copy)."""
     _assert_drive_perm(current_user)
+    is_destructive = str(payload.action or "").strip().lower() in ("trash", "delete")
+    expanded_ids = list(payload.file_ids or [])
     try:
         provider = await _get_cached_account_provider(request, current_user["username"], account_id)
+        if is_destructive and expanded_ids:
+            try:
+                expanded_ids = await _collect_drive_descendant_ids(provider, expanded_ids)
+            except Exception:
+                pass
         res = await batch_drive_action(
             provider,
             payload.action,
@@ -391,10 +513,10 @@ async def run_account_drive_batch_action(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if str(payload.action or "").strip().lower() in ("trash", "delete"):
+    if is_destructive:
         try:
             repo = getattr(request.app.state, "repository", None) or get_repository()
-            await _detach_deleted_drive_files_from_catalog(repo, current_user["username"], payload.file_ids)
+            await _detach_deleted_drive_files_from_catalog(repo, current_user["username"], expanded_ids)
         except Exception:
             pass
     return res
@@ -638,6 +760,31 @@ async def import_drive_file_to_server(
 
     if existing is not None:
         video_id = str(existing["video_id"])
+        existing_lp = str(existing.get("local_path") or "").strip()
+        if (
+            str(existing.get("status") or "").upper() in {"LOCAL_READY", "READY"}
+            and existing_lp
+            and Path(existing_lp).is_file()
+        ):
+            if bool(existing.get("is_hidden")) != is_hidden:
+                await repo.update_video(video_id, {"is_hidden": is_hidden})
+                try:
+                    from backend.subtitle_queue import migrate_tracks_source_type
+                    await migrate_tracks_source_type(
+                        repo,
+                        video_id,
+                        "vault" if existing.get("is_hidden") else "local",
+                        "vault" if is_hidden else "local",
+                    )
+                except Exception:
+                    pass
+                existing = await repo.get_by_id(video_id) or existing
+            return {
+                "status": "ready",
+                "already_ready": True,
+                "message": "Already saved on server.",
+                "video": existing,
+            }
         dest_path = app_settings.videos_dir / f"{video_id}{ext}"
         title_str = str(existing.get("title") or Path(raw_name).stem or raw_name)
         updates: Dict[str, Any] = {

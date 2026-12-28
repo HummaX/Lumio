@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import { Film, Info, Play } from 'lucide-react-native';
 import { LumioModal } from '../ui/LumioModal';
@@ -30,7 +30,8 @@ export const CinemaQuickPreviewModal: React.FC<CinemaQuickPreviewModalProps> = (
     {video && (
       <View style={mStyles.quickBackdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={mStyles.quickCard}>
+        <View style={[mStyles.quickCard, { maxHeight: '86%' }]}>
+          <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
           {video.poster_url ? (
             <Image
               source={{ uri: resolveAbsoluteUrl(serverBase, video.poster_url) || undefined }}
@@ -82,6 +83,7 @@ export const CinemaQuickPreviewModal: React.FC<CinemaQuickPreviewModalProps> = (
               </TouchableOpacity>
             </View>
           </View>
+          </ScrollView>
         </View>
       </View>
     )}

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Alert,
   AppState,
+  BackHandler,
   FlatList,
   KeyboardAvoidingView,
   Linking,
@@ -322,6 +323,23 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
       onNotify(err instanceof Error ? err.message : 'Unable to open Drive file');
     }
   };
+
+  // Android hardware Back button: exit multi-select or pop Drive folder breadcrumbs instead of exiting app
+  useEffect(() => {
+    if (!isActive || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (selectMode) {
+        setSelectedKeys(new Set());
+        return true;
+      }
+      if (crumbs.length > 1) {
+        setCrumbs((prev) => prev.slice(0, -1));
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [isActive, selectMode, crumbs.length]);
 
   const handleDownloadOffline = async (item: DriveBrowserItem) => {
     const aid = getItemAccountId(item, accountId);
@@ -1024,7 +1042,7 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
 
       {/* Multi-Select Floating Glass Batch Dock */}
       {selectMode && (
-        <View style={[local.batchBar, { bottom: Math.max(insets.bottom + 10, 16) }]}>
+        <View style={[local.batchBar, { bottom: 12 }]}>
           {activeView === 'trash' ? (
             <>
               <TouchableOpacity onPress={() => runBatch('restore')} style={local.batchBtn}>
@@ -1153,6 +1171,13 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
           sourceId={subtitleTarget.item.id}
           accountId={subtitleTarget.accountId}
           title={subtitleTarget.item.name}
+          onTracksUpdated={(nextTracks) => {
+            const targetId = subtitleTarget.item.id;
+            const hasSubs = nextTracks.length > 0;
+            setItems((prev) =>
+              prev.map((it) => (it.id === targetId ? { ...it, has_subtitles: hasSubs } : it))
+            );
+          }}
           onClose={() => setSubtitleTarget(null)}
           onNotify={onNotify}
         />

@@ -262,6 +262,19 @@ async def run_download_drive_job(
             video_id,
             {"status": "LOCAL_READY", "local_path": str(dest_path), "file_size_bytes": written},
         )
+        try:
+            from backend.routes.media import _extract_and_save_metadata
+        except ImportError:  # pragma: no cover
+            from routes.media import _extract_and_save_metadata  # type: ignore
+        try:
+            await _extract_and_save_metadata(repo, app_settings, video_id, dest_path)
+        except Exception as meta_exc:  # noqa: BLE001
+            logger.debug("Post-download metadata enrichment skipped for %s: %s", video_id, meta_exc)
+        try:
+            from backend.routes.health import invalidate_storage_cache
+            invalidate_storage_cache()
+        except Exception:
+            pass
         entry.update(
             {
                 "status": "LOCAL_READY",
@@ -272,14 +285,6 @@ async def run_download_drive_job(
                 **_idle_progress(),
             }
         )
-        try:
-            from backend.routes.media import _extract_and_save_metadata
-        except ImportError:  # pragma: no cover
-            from routes.media import _extract_and_save_metadata  # type: ignore
-        try:
-            await _extract_and_save_metadata(repo, app_settings, video_id, dest_path)
-        except Exception as meta_exc:  # noqa: BLE001
-            logger.debug("Post-download metadata enrichment skipped for %s: %s", video_id, meta_exc)
     except Exception as exc:  # noqa: BLE001
         logger.error("Cloud download failed for %s: %s", video_id, exc)
         try:
@@ -287,7 +292,9 @@ async def run_download_drive_job(
                 part_path.unlink()
         except OSError:
             pass
-        await repo.update_video(video_id, {"status": "REMOTE_ONLY"})
+        cur_doc = await repo.get_by_id(video_id)
+        fail_status = "REMOTE_ONLY" if (cur_doc and str(cur_doc.get("source") or "").upper() == "GDRIVE") else "FAILED"
+        await repo.update_video(video_id, {"status": fail_status})
         entry.update(_idle_progress(status="FAILED", stage="Download failed", error=str(exc)))
         raise
     finally:
@@ -389,13 +396,20 @@ async def run_upload_drive_job(
         if uploaded_account_email:
             updates["drive_account_email"] = uploaded_account_email
         if payload.get("delete_local") and local_path.is_file():
-            try:
-                local_path.unlink()
-                updates["local_path"] = None
-                updates["status"] = "REMOTE_ONLY"
-            except OSError:
-                pass
+            updates["local_path"] = None
+            updates["status"] = "REMOTE_ONLY"
         await repo.update_video(video_id, updates)
+        if payload.get("delete_local") and local_path.is_file():
+            try:
+                from backend.routes.media_routes.cache_helpers import safe_unlink_local_path_if_unreferenced
+                await safe_unlink_local_path_if_unreferenced(
+                    repo,
+                    app_settings,
+                    deleted_video_id=video_id,
+                    local_path=str(local_path),
+                )
+            except Exception:
+                pass
 
         # If this is a Vault video, also back up any saved subtitle .vtt files into Drive's 'SubtitleVault' folder
         if bool(payload.get("is_hidden")) and hasattr(provider, "find_or_create_folder"):

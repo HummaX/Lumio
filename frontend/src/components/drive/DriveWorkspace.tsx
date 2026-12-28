@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ArrowUpDown,
@@ -52,7 +53,7 @@ import {
   isDriveVideo,
   sortDriveItems,
 } from './driveTypes';
-import { VaultTransfersButton } from '../../contexts/TransfersContext';
+import { VaultTransfersButton, useTransfersActions } from '../../contexts/TransfersContext';
 import { DriveSidebar } from './DriveSidebar';
 import { DriveInspectorDrawer } from './DriveInspectorDrawer';
 import { DriveStorageInsights } from './DriveStorageInsights';
@@ -89,6 +90,9 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
   onNotify,
   onRequestConfirm,
 }) => {
+  const queryClient = useQueryClient();
+  const { openTransfers, refreshTransfers } = useTransfersActions();
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [accounts, setAccounts] = useState<DriveAccountSummary[]>([]);
   const [combinedQuota, setCombinedQuota] = useState<DriveQuota | null>(null);
   const [accountId, setAccountId] = useState<string>('');
@@ -275,17 +279,32 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
     return () => obs.disconnect();
   }, [nextPageToken, loadingMore, loadingItems, loadItems]);
 
-  // Close context menu on any click / scroll
+  // Close context menu on any outside click / outside scroll (never self-dismiss when scrolling inside menu)
   useEffect(() => {
     if (!contextMenu) return;
     const dismiss = () => setContextMenu(null);
+    const onScroll = (e: Event) => {
+      if (contextMenuRef.current && e.target instanceof Node && contextMenuRef.current.contains(e.target)) {
+        return;
+      }
+      setContextMenu(null);
+    };
     window.addEventListener('click', dismiss);
-    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       window.removeEventListener('click', dismiss);
-      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, [contextMenu]);
+
+  // Refresh accounts live whenever DriveModal connects/disconnects a Google account
+  useEffect(() => {
+    const onChanged = () => {
+      loadAccountsAndQuotas(true);
+    };
+    window.addEventListener('dc-drive-accounts-changed', onChanged);
+    return () => window.removeEventListener('dc-drive-accounts-changed', onChanged);
+  }, [loadAccountsAndQuotas]);
 
   const sortedItems = useMemo(() => sortDriveItems(items, sortBy), [items, sortBy]);
 
@@ -423,6 +442,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
         next.delete(itemKey(item));
         return next;
       });
+      queryClient.invalidateQueries({ queryKey: ['media'] });
       onNotify(permanent ? `Permanently deleted "${item.name}"` : `Moved "${item.name}" to Trash`, 'success');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Delete failed', 'error');
@@ -444,6 +464,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
       await api.emptyDriveTrash(accountId);
       setItems([]);
       setSelectedIds(new Set());
+      queryClient.invalidateQueries({ queryKey: ['media'] });
       onNotify('Trash emptied permanently', 'success');
       loadAccountsAndQuotas(true);
     } catch (err) {
@@ -488,6 +509,9 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
       }
       onNotify(`Updated ${processed} ${processed === 1 ? 'item' : 'items'}`, 'success');
       setSelectedIds(new Set());
+      if (action === 'trash' || action === 'delete') {
+        queryClient.invalidateQueries({ queryKey: ['media'] });
+      }
       loadItems();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Batch action failed', 'error');
@@ -515,6 +539,9 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
     const aid = getItemAccountId(item, accountId);
     try {
       await api.importDriveFileToServer(aid, item.id, { isHidden });
+      openTransfers();
+      refreshTransfers();
+      queryClient.invalidateQueries({ queryKey: ['media'] });
       onNotify(
         isHidden
           ? `Saving "${item.name}" to your Private Vault`
@@ -1140,7 +1167,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                                 : 'border-white/10 hover:border-white/22'
                             }`}
                           >
-                            {/* Selection Checkbox */}
+                            {/* Selection Checkbox (visible on touch devices, hover-revealed on desktop) */}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -1148,10 +1175,10 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                                 toggleSelect(item);
                               }}
                               aria-label={`Select ${item.name}`}
-                              className={`absolute top-2 left-2 z-10 w-6 h-6 rounded-lg border flex items-center justify-center transition ${
+                              className={`dc-poster-overlay-pill absolute top-2 left-2 z-10 w-7 h-7 sm:w-6 sm:h-6 rounded-lg border flex items-center justify-center transition ${
                                 selected
                                   ? 'bg-sky-400 border-green-200 text-zinc-950'
-                                  : 'bg-black/65 border-white/25 text-transparent opacity-0 group-hover:opacity-100'
+                                  : 'bg-black/65 border-white/25 text-transparent opacity-75 sm:opacity-0 sm:group-hover:opacity-100'
                               }`}
                             >
                               <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -1166,13 +1193,13 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                                   handleToggleStar(item);
                                 }}
                                 aria-label={item.starred ? 'Unstar' : 'Star'}
-                                className={`absolute top-2 right-2 z-10 p-1.5 rounded-lg border transition ${
+                                className={`dc-poster-overlay-pill absolute top-2 right-2 z-10 p-1.5 rounded-lg border transition ${
                                   item.starred
                                     ? 'bg-black/75 border-amber-300/50 text-amber-300'
-                                    : 'bg-black/65 border-white/20 text-zinc-300 opacity-0 group-hover:opacity-100 hover:text-amber-300'
+                                    : 'bg-black/65 border-white/20 text-zinc-300 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 hover:text-amber-300'
                                 }`}
                               >
-                                <Star className={`w-3 h-3 ${item.starred ? 'fill-current' : ''}`} />
+                                <Star className={`w-3.5 h-3.5 sm:w-3 sm:h-3 ${item.starred ? 'fill-current' : ''}`} />
                               </button>
                             )}
 
@@ -1212,21 +1239,21 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
                                 </span>
                               )}
                               {durStr && (
-                                <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
+                                <span className="dc-poster-overlay-pill absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
                                   {durStr}
                                 </span>
                               )}
                               {item.has_subtitles && !item.is_folder && (
                                 <span
                                   title="Subtitles ready"
-                                  className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-600/85 border border-violet-300/45 text-[9px] font-mono font-bold text-white"
+                                  className="dc-poster-overlay-pill absolute bottom-1.5 left-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-600/85 border border-violet-300/45 text-[9px] font-mono font-bold text-white"
                                 >
                                   <Captions className="w-2.5 h-2.5" />
                                   <span>CC</span>
                                 </span>
                               )}
                               {isUnified && item.account_email && !item.has_subtitles && (
-                                <span className="absolute bottom-1.5 left-1.5 max-w-[65%] truncate px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9px] font-mono text-sky-200">
+                                <span className="dc-poster-overlay-pill absolute bottom-1.5 left-1.5 max-w-[65%] truncate px-1.5 py-0.5 rounded bg-black/80 border border-white/15 text-[9px] font-mono text-sky-200">
                                   {item.account_email.split('@')[0]}
                                 </span>
                               )}
@@ -1515,6 +1542,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
       {/* Right-Click / Overflow Context Menu */}
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           style={{
             left: Math.max(12, Math.min(contextMenu.x, window.innerWidth - 224)),
             top: Math.max(12, Math.min(contextMenu.y, Math.max(12, window.innerHeight - 360))),
@@ -1831,6 +1859,13 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
           accountId={subtitleTarget.accountId}
           title={subtitleTarget.item.name}
           onClose={() => setSubtitleTarget(null)}
+          onTrackReady={(tracks) => {
+            const targetId = subtitleTarget.item.id;
+            const hasSubs = tracks.length > 0;
+            setItems((prev) =>
+              prev.map((it) => (it.id === targetId ? { ...it, has_subtitles: hasSubs } : it))
+            );
+          }}
           onNotify={onNotify}
         />
       )}

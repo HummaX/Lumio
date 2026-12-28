@@ -171,13 +171,15 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
         onMouseLeave={() => {
           if (!draggingSeekRef.current) setHoverPreview(null);
         }}
-        className="relative h-2 rounded-full bg-[#1a1d20]/80 cursor-pointer overflow-hidden hover:h-2.5 transition-all touch-none"
+        className="py-2.5 -my-2.5 cursor-pointer touch-none group/seek"
       >
-        <div
-          className="absolute inset-y-0 left-0 bg-zinc-200/30 pointer-events-none"
-          style={{ width: `${bufferedPct}%` }}
-        />
-        <div className="relative z-10 h-full bg-gradient-to-r from-green-300 via-sky-400 to-indigo-400 pointer-events-none" style={{ width: `${effectivePct}%` }} />
+        <div className="relative h-2 rounded-full bg-[#1a1d20]/80 overflow-hidden group-hover/seek:h-2.5 transition-all">
+          <div
+            className="absolute inset-y-0 left-0 bg-zinc-200/30 pointer-events-none"
+            style={{ width: `${bufferedPct}%` }}
+          />
+          <div className="relative z-10 h-full bg-gradient-to-r from-green-300 via-sky-400 to-indigo-400 pointer-events-none" style={{ width: `${effectivePct}%` }} />
+        </div>
       </div>
     </div>
 

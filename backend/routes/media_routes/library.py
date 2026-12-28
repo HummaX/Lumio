@@ -41,6 +41,7 @@ async def _reconcile_live_drive_links(
     items: List[Dict[str, Any]],
     username: str,
     *,
+    scope: str = "main",
     force: bool = False,
 ) -> None:
     """Verify local items marked as GDRIVE against Google Drive LIVE and clear any deleted/trashed links."""
@@ -56,10 +57,13 @@ async def _reconcile_live_drive_links(
         return
 
     now = time.monotonic()
-    last_ts = _DRIVE_LIVE_CHECK_TS.get(username, 0.0)
+    throttle_key = f"{username}:{scope}"
+    last_ts = _DRIVE_LIVE_CHECK_TS.get(throttle_key, 0.0)
     if not force and (now - last_ts) < _DRIVE_LIVE_CHECK_TTL:
         return
-    _DRIVE_LIVE_CHECK_TS[username] = now
+    if len(_DRIVE_LIVE_CHECK_TS) > 500:
+        _DRIVE_LIVE_CHECK_TS.clear()
+    _DRIVE_LIVE_CHECK_TS[throttle_key] = now
 
     # Fix any corrupted local items marked GDRIVE with no drive_file_id
     with_id: List[Dict[str, Any]] = []
@@ -222,7 +226,14 @@ async def list_media(
     uname = str(current_user.get("username") or "")
     if items and (is_admin or user_has_permission(current_user, "drive")):
         try:
-            await _reconcile_live_drive_links(request, repo, items, uname, force=verify_drive)
+            await _reconcile_live_drive_links(
+                request,
+                repo,
+                items,
+                uname,
+                scope="vault" if effective_only_hidden else "main",
+                force=verify_drive,
+            )
         except Exception:
             pass
     sub_ids: Set[str] = set()
@@ -360,15 +371,23 @@ async def clear_cloud_local_cache(
 
     cleared_count = 0
     freed_bytes = 0
+    from .cache_helpers import safe_unlink_local_path_if_unreferenced
+
     for item in items:
         if item.get("source") != "GDRIVE" or not item.get("local_path"):
             continue
         try:
             lp = validate_storage_path(item["local_path"], storage_dir=app_settings.storage_dir)
-            if lp.is_file():
-                freed_bytes += lp.stat().st_size
-                lp.unlink()
+            size_before = lp.stat().st_size if lp.is_file() else 0
             await repo.update_video(item["video_id"], {"status": "REMOTE_ONLY", "local_path": None})
+            unlinked = await safe_unlink_local_path_if_unreferenced(
+                repo,
+                app_settings,
+                deleted_video_id=item["video_id"],
+                local_path=str(lp),
+            )
+            if unlinked:
+                freed_bytes += size_before
             cleared_count += 1
         except Exception:
             pass
@@ -398,10 +417,18 @@ async def move_all_drive_videos_to_vault(
         include_hidden=False,
     )
     moved = 0
+    try:
+        from backend.subtitle_queue import migrate_tracks_source_type
+    except ImportError:
+        from subtitle_queue import migrate_tracks_source_type  # type: ignore
     for item in items:
         src = str(item.get("source") or "").upper()
         if src in ("GDRIVE", "DRIVE") or item.get("drive_file_id"):
             await repo.update_video(item["video_id"], {"is_hidden": True})
+            try:
+                await migrate_tracks_source_type(repo, str(item["video_id"]), "local", "vault")
+            except Exception:
+                pass
             moved += 1
     if moved > 0:
         invalidate_storage_cache()

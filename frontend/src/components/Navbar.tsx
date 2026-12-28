@@ -194,21 +194,21 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
     <>
       {/* ─── DESKTOP ARCHITECTURAL TOP COMMAND BAR (md+) ─── */}
       <header className="hidden md:block sticky top-0 z-40 dc-topbar select-none">
-        <div className="max-w-[1440px] mx-auto px-5 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-[1440px] mx-auto px-3 lg:px-6 xl:px-8 h-16 flex items-center justify-between gap-2 lg:gap-4">
           {/* Left: Atelier Wordmark + Capsule Navigation */}
-          <div className="flex items-center gap-5 min-w-0">
+          <div className="flex items-center gap-2.5 lg:gap-5 min-w-0">
             <a
               href="/"
               onClick={(e) => {
                 e.preventDefault();
                 onSelectTab('home');
               }}
-              className="group flex items-center gap-2.5 shrink-0 focus:outline-none"
+              className="group flex items-center gap-2 shrink-0 focus:outline-none"
             >
               <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-400/18 via-indigo-400/18 to-rose-400/15 border border-white/20 flex items-center justify-center shadow-lg shadow-black/50 group-hover:scale-105 transition">
                 <BrandLogo className="w-5 h-5" />
               </div>
-              <div className="flex flex-col leading-none">
+              <div className="hidden lg:flex flex-col leading-none">
                 <span className="font-display text-lg font-bold tracking-tight text-white">Lumio</span>
                 <span className="text-[9px] font-mono uppercase tracking-[0.22em] text-zinc-400 mt-0.5">
                   Atelier
@@ -291,11 +291,12 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                     setAccountMenuOpen(false);
                   }}
                   aria-expanded={addMenuOpen}
-                  className="btn-cinema h-9 px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-bold transition"
+                  aria-label="Add Media"
+                  className="btn-cinema h-9 px-2.5 xl:px-3.5 rounded-full inline-flex items-center gap-1.5 text-xs font-bold transition"
                 >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Media</span>
-                  <ChevronDown className="w-3 h-3 opacity-75" />
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden xl:inline">Add Media</span>
+                  <ChevronDown className="w-3 h-3 opacity-75 shrink-0" />
                 </button>
 
                 {addMenuOpen && (
@@ -661,13 +662,13 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               type="button"
               aria-current={isActive ? 'page' : undefined}
               onClick={() => onSelectTab(tab.id)}
-              className={`flex-1 flex items-center justify-center gap-1.5 h-11 rounded-full transition ${
+              className={`flex-1 min-w-0 px-1.5 flex items-center justify-center gap-1 h-11 rounded-full transition ${
                 isActive
                   ? 'bg-white/12 text-white border border-white/25 font-semibold shadow-sm'
                   : 'hover:text-white'
               }`}
             >
-              <TabIcon className={`w-[17px] h-[17px] ${tab.iconColor}`} />
+              <TabIcon className={`w-[17px] h-[17px] shrink-0 ${tab.iconColor}`} />
               <span className="truncate">{tab.label}</span>
             </button>
           );
@@ -680,10 +681,10 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               onOpenDrive();
             }}
             aria-label="Open Google Drive"
-            className="flex-1 flex items-center justify-center gap-1.5 h-11 rounded-full hover:text-white transition"
+            className="flex-1 min-w-0 px-1.5 flex items-center justify-center gap-1 h-11 rounded-full hover:text-white transition"
           >
-            <Cloud className="w-[17px] h-[17px] text-sky-400" />
-            <span>Drive</span>
+            <Cloud className="w-[17px] h-[17px] shrink-0 text-sky-400" />
+            <span className="truncate">Drive</span>
           </a>
         )}
         {canAddAnything && (

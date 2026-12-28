@@ -1915,6 +1915,7 @@ const AppContent: React.FC<AppContentProps> = ({
               sourceId={vaultSubtitleVideo.video_id}
               title={formatDisplayTitle(vaultSubtitleVideo.title)}
               onClose={() => setVaultSubtitleVideo(null)}
+              onTrackReady={() => loadLibrary()}
               onNotify={showToast}
             />
           </Suspense>
@@ -1970,7 +1971,8 @@ const AppContent: React.FC<AppContentProps> = ({
             isOpen={isDriveOpen}
             onClose={() => setIsDriveOpen(false)}
             onSyncComplete={() => {
-              queryClient.invalidateQueries({ queryKey: ['drive-accounts'] });
+              queryClient.invalidateQueries({ queryKey: ['media'] });
+              window.dispatchEvent(new Event('dc-drive-accounts-changed'));
             }}
             onRequestConfirm={requestConfirm}
           />
@@ -2357,7 +2359,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
       {/* Bulk Floating Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="dc-drawer-spring dc-surface fixed bottom-20 sm:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/18 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+        <div className="dc-drawer-spring dc-surface fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5 left-1/2 -translate-x-1/2 z-40 px-4 py-2.5 rounded-2xl bg-[#121416]/95 backdrop-blur-2xl border border-white/18 shadow-2xl flex items-center gap-1.5 whitespace-nowrap max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
           <span className="font-semibold text-white mr-1 shrink-0">{selectedIds.size} selected</span>
           <button
             type="button"

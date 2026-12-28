@@ -196,11 +196,15 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
     loadUsage(usageFilter, usagePage, usageLimit);
   }, [usageFilter, usagePage, usageLimit, loadUsage]);
 
-  // Real-time refresh when a Colab job returns to the server (notification pushed or live count drops)
+  const prevNotifVersionRef = useRef<number>(notificationsVersion);
+
+  // Real-time refresh when a Colab job returns to the server (only when notification increments or live count drops)
   useEffect(() => {
     const prevCount = prevLiveCountRef.current;
     prevLiveCountRef.current = liveColabJobs.length;
-    if (notificationsVersion > 0 || liveColabJobs.length < prevCount) {
+    const notifChanged = notificationsVersion !== prevNotifVersionRef.current;
+    prevNotifVersionRef.current = notificationsVersion;
+    if (notifChanged || liveColabJobs.length < prevCount) {
       loadUsage(usageFilter, usagePage, usageLimit, true);
     }
   }, [notificationsVersion, liveColabJobs.length, usageFilter, usagePage, usageLimit, loadUsage]);

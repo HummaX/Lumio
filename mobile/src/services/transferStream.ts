@@ -157,10 +157,8 @@ class TransferStreamManager {
       this.connectionState = 'connecting';
       this.emit();
     }
-    // Immediate REST snapshot on fresh launch/reinstall so Cloud Queue never stays at 0 waiting for SSE handshake
-    if (this.transfers.length === 0) {
-      this.refresh().catch(() => {});
-    }
+    // Always fetch a fresh REST snapshot on connect/resume so completed transfers never stay stuck
+    this.refresh().catch(() => {});
 
     const xhr = new XMLHttpRequest();
     this.xhr = xhr;
@@ -192,7 +190,13 @@ class TransferStreamManager {
       xhr.onprogress = () => {
         if (this.xhr !== xhr) return;
         const status = Number(xhr.status || 0);
-        if (status === 401 || status === 403 || status >= 400) {
+        if (status === 401 || status === 403) {
+          this.pauseTransport();
+          this.connectionState = 'idle';
+          this.emit();
+          return;
+        }
+        if (status >= 400) {
           handleDisconnect();
           return;
         }
@@ -292,6 +296,7 @@ class TransferStreamManager {
     this.transfers = [];
     this.includeHidden = false;
     this.consecutiveErrors = 0;
+    this.notificationsVersion = 0;
     this.connectionState = 'idle';
   }
 }

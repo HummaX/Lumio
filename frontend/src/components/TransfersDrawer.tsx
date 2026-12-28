@@ -106,7 +106,7 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
       className={`dc-drawer-spring dc-surface fixed ${
         compactBottom
           ? 'bottom-[calc(1rem+env(safe-area-inset-bottom))]'
-          : 'bottom-[calc(4.5rem+env(safe-area-inset-bottom))] sm:bottom-5'
+          : 'bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5'
       } inset-x-3 sm:inset-x-auto sm:right-4 z-50 sm:w-96 max-w-full rounded-2xl bg-[#111318]/96 backdrop-blur-2xl border border-white/15 shadow-2xl overflow-hidden flex flex-col`}
     >
       <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between bg-gradient-to-r from-sky-500/[0.08] via-violet-500/[0.06] to-transparent">

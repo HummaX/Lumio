@@ -394,7 +394,26 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
       presentationStyle="fullScreen"
       statusBarTranslucent
       showInModalToast={false}
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (subtitleItem) {
+          setSubtitleItem(null);
+          return;
+        }
+        if (actionItem) {
+          setActionItem(null);
+          return;
+        }
+        if (sortSheetOpen) {
+          setSortSheetOpen(false);
+          return;
+        }
+        if (selectMode) {
+          setSelectMode(false);
+          setSelectedIds(new Set());
+          return;
+        }
+        onClose();
+      }}
     >
       <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
         {/* Top Midnight Glass Vault Header with Ambient Violet Glow */}
@@ -935,23 +954,29 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               onPress={async () => {
                 const ids = Array.from(selectedIds);
                 setBulkBusy('main');
-                let moved = 0;
+                const succeeded = new Set<string>();
                 for (const id of ids) {
                   try {
                     await api.setMediaFlags(id, { is_hidden: false });
-                    moved += 1;
+                    succeeded.add(id);
                   } catch {}
                 }
                 setBulkBusy(null);
                 setSelectedIds(new Set());
                 setSelectMode(false);
-                setVideos((prev) => prev.filter((x) => !ids.includes(x.video_id)));
-                showVaultNotice(`✅ Allowed ${moved} clip(s) on Main App`);
+                if (succeeded.size > 0) {
+                  setVideos((prev) => prev.filter((x) => !succeeded.has(x.video_id)));
+                }
+                showVaultNotice(
+                  succeeded.size > 0
+                    ? `✅ Allowed ${succeeded.size} clip(s) on Main App`
+                    : 'Could not move selected clips'
+                );
               }}
               style={[styles.bulkBtn, { borderColor: 'rgba(52,211,153,0.4)', backgroundColor: 'rgba(16,185,129,0.14)' }]}
             >
               <Globe size={15} color="#6ee7b7" />
-              <Text style={[styles.bulkBtnText, { color: '#d1fae5' }]}>Main</Text>
+              <Text numberOfLines={1} style={[styles.bulkBtnText, { color: '#d1fae5' }]}>Main</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -968,18 +993,24 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                       style: 'destructive',
                       onPress: async () => {
                         setBulkBusy('delete');
-                        let removed = 0;
+                        const removed = new Set<string>();
                         for (const id of ids) {
                           try {
                             await api.deleteMedia(id);
-                            removed += 1;
+                            removed.add(id);
                           } catch {}
                         }
                         setBulkBusy(null);
                         setSelectedIds(new Set());
                         setSelectMode(false);
-                        setVideos((prev) => prev.filter((x) => !ids.includes(x.video_id)));
-                        showVaultNotice(`🗑️ Deleted ${removed} clip(s) from Vault`);
+                        if (removed.size > 0) {
+                          setVideos((prev) => prev.filter((x) => !removed.has(x.video_id)));
+                        }
+                        showVaultNotice(
+                          removed.size > 0
+                            ? `🗑️ Deleted ${removed.size} clip(s) from Vault`
+                            : 'Could not delete selected clips'
+                        );
                       },
                     },
                   ]
@@ -988,7 +1019,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               style={[styles.bulkBtn, { borderColor: 'rgba(251,113,133,0.42)', backgroundColor: 'rgba(244,63,94,0.15)' }]}
             >
               <Trash2 size={15} color="#fda4af" />
-              <Text style={[styles.bulkBtnText, { color: '#fecdd3' }]}>Delete</Text>
+              <Text numberOfLines={1} style={[styles.bulkBtnText, { color: '#fecdd3' }]}>Delete</Text>
             </TouchableOpacity>
           </View>
           );
@@ -1046,6 +1077,14 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
           sourceType="vault"
           sourceId={subtitleItem?.video_id || ''}
           title={subtitleItem ? formatDisplayTitle(subtitleItem.title) : 'Vault Video'}
+          onTracksUpdated={(nextTracks) => {
+            const targetId = subtitleItem?.video_id;
+            if (!targetId) return;
+            const hasSubs = nextTracks.length > 0;
+            setVideos((prev) =>
+              prev.map((v) => (v.video_id === targetId ? { ...v, has_subtitles: hasSubs } : v))
+            );
+          }}
           onClose={() => setSubtitleItem(null)}
           onNotify={showVaultNotice}
         />

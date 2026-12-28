@@ -13,7 +13,9 @@ import { useAndroidSafeInsets } from '../utils/safeArea';
 import { Captions, CheckCircle2, Cpu, RefreshCw, Sparkles, Trash2, X } from 'lucide-react-native';
 import { SubtitleTrackInfo } from '../types';
 import { api } from '../services/api';
+import { deleteCachedTranscript } from '../services/transcriptCache';
 import { useServerTransfers } from '../services/transferStream';
+import { MIDNIGHT } from '../theme/palette';
 
 interface GenerateSubtitlesSheetProps {
   visible: boolean;
@@ -51,10 +53,11 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
     if (!visible || !sourceId) return;
     try {
       const res = await api.listSubtitles(sourceType, sourceId);
-      setTracks(res.tracks || []);
+      const list = res.tracks || [];
+      setTracks(list);
       setActiveJob(res.active_job || null);
-      if (onTracksUpdatedRef.current && (res.tracks || []).length > 0) {
-        onTracksUpdatedRef.current(res.tracks);
+      if (onTracksUpdatedRef.current) {
+        onTracksUpdatedRef.current(list);
       }
     } catch {}
   }, [visible, sourceType, sourceId]);
@@ -280,10 +283,16 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
                     </View>
                     <TouchableOpacity
                       onPress={async () => {
-                        await api.deleteSubtitleTrack(tr.track_id).catch(() => {});
-                        const next = tracks.filter((x) => x.track_id !== tr.track_id);
-                        setTracks(next);
-                        onTracksUpdated?.(next);
+                        try {
+                          await api.deleteSubtitleTrack(tr.track_id);
+                          const next = tracks.filter((x) => x.track_id !== tr.track_id);
+                          setTracks(next);
+                          deleteCachedTranscript(sourceType, sourceId).catch(() => {});
+                          onTracksUpdated?.(next);
+                          onNotify?.('Subtitle track deleted');
+                        } catch (err) {
+                          onNotify?.(err instanceof Error ? err.message : 'Failed to delete subtitle');
+                        }
                       }}
                       style={s.delBtn}
                     >
@@ -303,7 +312,7 @@ export const GenerateSubtitlesSheet: React.FC<GenerateSubtitlesSheetProps> = ({
 const s = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#131519',
+    backgroundColor: MIDNIGHT.surface,
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderTopWidth: 1,

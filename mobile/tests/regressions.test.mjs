@@ -271,4 +271,13 @@ test('Regression: Non-admin users never see VPN status, lock suite & Play Next a
 
   const player = readMobileFile('src/components/CinemaVideoPlayer.tsx');
   assert.doesNotMatch(player, /NextEpisodeOverlay|nextCountdown|nextDismissed/);
+  assert.match(player, /const resolvedSubtitleSource = useMemo\(/, 'CinemaVideoPlayer must memoize resolvedSubtitleSource to prevent 4 req/sec listSubtitles loop');
+  assert.match(player, /canOpenTranscript=\{aiSubtitleTracks\.length > 0 \|\| Boolean\(resolvedSubtitleSource/, 'CinemaVideoPlayer must allow opening Transcript to generate subtitles');
+
+  const rgFeed = readMobileFile('src/components/RgFeedModal.tsx');
+  assert.match(rgFeed, /useAndroidSafeInsets\(/, 'RgFeedModal must use useAndroidSafeInsets for Android 3-button nav clearance');
+  assert.doesNotMatch(rgFeed, /\buseSafeAreaInsets\b/, 'RgFeedModal must not use raw useSafeAreaInsets');
+
+  const drive = readMobileFile('src/screens/DriveScreen.tsx');
+  assert.match(drive, /BackHandler\.addEventListener\('hardwareBackPress'/, 'DriveScreen must handle Android hardware Back for folder breadcrumbs & multi-select');
 });

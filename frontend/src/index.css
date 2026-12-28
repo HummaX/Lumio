@@ -434,8 +434,13 @@ html[data-theme="light"] .dc-on-dark[class*="bg-[#141210]"] {
   border-color: rgba(229, 231, 235, 0.2) !important;
 }
 html[data-theme="light"] .dc-on-dark [class*="bg-[#090a0b]"],
+html[data-theme="light"] .dc-on-dark[class*="bg-[#090a0b]"],
 html[data-theme="light"] .dc-on-dark [class*="bg-[#090a0c]"],
-html[data-theme="light"] .dc-on-dark [class*="bg-[#0a0908]"] {
+html[data-theme="light"] .dc-on-dark[class*="bg-[#090a0c]"],
+html[data-theme="light"] .dc-on-dark [class*="bg-[#0a0908]"],
+html[data-theme="light"] .dc-on-dark[class*="bg-[#0a0908]"],
+html[data-theme="light"] .dc-on-dark [class*="bg-[#111315]"],
+html[data-theme="light"] .dc-on-dark[class*="bg-[#111315]"] {
   background-color: #090a0c !important;
   border-color: rgba(229, 231, 235, 0.18) !important;
 }
@@ -556,11 +561,23 @@ html[data-theme="light"] .dc-theater-player [class*="bg-white/"] {
   border-color: rgba(255, 255, 255, 0.2) !important;
 }
 html[data-theme="light"] .dc-theater-player [class*="bg-neutral-9"],
+html[data-theme="light"] .dc-theater-player [class*="bg-[#0e1014]"],
 html[data-theme="light"] .dc-theater-player [class*="bg-[#121416]"],
 html[data-theme="light"] .dc-theater-player [class*="bg-[#131519]"],
+html[data-theme="light"] .dc-theater-player [class*="bg-[#14171d]"],
+html[data-theme="light"] .dc-theater-player [class*="bg-[#1a1d20]"],
 html[data-theme="light"] .dc-theater-player [class*="bg-[#141210]"] {
   background-color: rgba(19, 21, 25, 0.94) !important;
   border-color: rgba(229, 231, 235, 0.2) !important;
+}
+html[data-theme="light"] .dc-theater-player input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="light"] .dc-theater-player textarea {
+  background-color: rgba(20, 23, 29, 0.95) !important;
+  color: #f4f6f8 !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+html[data-theme="light"] .dc-theater-player input::placeholder {
+  color: #94a3b8 !important;
 }
 html[data-theme="light"] .dc-theater-player .bg-white {
   background-color: #ffffff !important;
@@ -714,10 +731,13 @@ html[data-theme="light"] .dc-skeleton {
   background-size: 200% 100%;
 }
 
+* { scrollbar-color: rgba(156, 163, 175, 0.3) transparent; scrollbar-width: thin; }
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: rgba(156, 163, 175, 0.28); border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(229, 231, 235, 0.5); }
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.2); }
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.42); }
 
 /* Torrent Seeder / Leecher Semantic Indicators */
 .dc-torrent-seed {

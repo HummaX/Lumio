@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -14,6 +15,7 @@ import { AlertTriangle, Bell, Captions, CheckCheck, CloudUpload, Download, Lock,
 import { api } from '../services/api';
 import { useAndroidSafeInsets } from '../utils/safeArea';
 import { FONTS } from '../theme/typography';
+import { MIDNIGHT } from '../theme/palette';
 
 export interface ServerNotificationItem {
   id: string;
@@ -59,11 +61,13 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
   const [justSeenIds, setJustSeenIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const load = useCallback(
     async (isRefresh = false, markSeen = true) => {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      setErrorMsg(null);
       try {
         const res = await api.getServerNotifications(includeHidden, 50);
         const list = res.notifications || [];
@@ -78,8 +82,8 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
           setItems(list);
           onUnreadChange?.(serverUnread);
         }
-      } catch {
-        // ignore transient network errors
+      } catch (err: unknown) {
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to load notifications');
       } finally {
         setLoading(false);
         setRefreshing(false);
@@ -104,12 +108,27 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
     } catch {}
   };
 
-  const handleClear = async () => {
-    try {
-      await api.clearServerNotifications(includeHidden);
-      setItems([]);
-      onUnreadChange?.(0);
-    } catch {}
+  const handleClear = () => {
+    Alert.alert(
+      'Clear Notifications?',
+      'Remove all server activity notifications?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear All',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.clearServerNotifications(includeHidden);
+              setItems([]);
+              onUnreadChange?.(0);
+            } catch (err: unknown) {
+              setErrorMsg(err instanceof Error ? err.message : 'Could not clear notifications');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const renderIcon = (kind: string) => {
@@ -167,11 +186,35 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
               contentContainerStyle={{ gap: 8, paddingBottom: 12 }}
               ListEmptyComponent={
                 <View style={s.emptyBox}>
-                  <Bell size={24} color="#64748b" />
-                  <Text style={s.emptyTitle}>No server notifications yet</Text>
-                  <Text style={s.emptySub}>
-                    Completed cloud downloads, Drive uploads, and AI subtitles are saved on your server so they persist across app updates.
-                  </Text>
+                  {errorMsg ? (
+                    <>
+                      <AlertTriangle size={24} color="#f87171" />
+                      <Text style={s.emptyTitle}>Couldn&apos;t load notifications</Text>
+                      <Text style={s.emptySub}>{errorMsg}</Text>
+                      <TouchableOpacity
+                        onPress={() => load(false, true)}
+                        style={{
+                          marginTop: 6,
+                          paddingHorizontal: 14,
+                          paddingVertical: 7,
+                          borderRadius: 999,
+                          backgroundColor: 'rgba(139,92,246,0.22)',
+                          borderWidth: 1,
+                          borderColor: 'rgba(167,139,250,0.45)',
+                        }}
+                      >
+                        <Text style={{ color: '#ede9fe', fontSize: 12, fontFamily: FONTS.bold }}>Retry</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
+                      <Bell size={24} color="#64748b" />
+                      <Text style={s.emptyTitle}>No server notifications yet</Text>
+                      <Text style={s.emptySub}>
+                        Completed cloud downloads, Drive uploads, and AI subtitles are saved on your server so they persist across app updates.
+                      </Text>
+                    </>
+                  )}
                 </View>
               }
               renderItem={({ item }) => (
@@ -215,7 +258,7 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
 const s = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
   sheet: {
-    backgroundColor: '#131519',
+    backgroundColor: MIDNIGHT.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: 1,

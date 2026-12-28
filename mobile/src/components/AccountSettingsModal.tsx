@@ -159,13 +159,14 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     };
   }, [visible, runUpdateCheck]);
 
+  const timerRunning = visible && browserLoginOpen && Boolean(info?.code);
   useEffect(() => {
-    if (!visible || !browserLoginOpen || secondsLeft <= 0) return;
+    if (!timerRunning) return;
     const timer = setInterval(() => {
       setSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(timer);
-  }, [visible, browserLoginOpen, secondsLeft]);
+  }, [timerRunning]);
 
   const handleToggleBrowserLogin = () => {
     if (browserLoginOpen) {
@@ -208,6 +209,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               await clearAppCache();
               setStorageUsage(await getAppStorageUsage());
               onNotify?.('App cache cleared');
+            } catch (err: unknown) {
+              onNotify?.(err instanceof Error ? err.message : 'Could not clear app cache');
             } finally {
               setClearingCache(false);
             }

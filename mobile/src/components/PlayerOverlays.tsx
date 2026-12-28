@@ -45,7 +45,7 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
 }) => (
   <View style={styles.overlayBackdrop}>
     <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-    <View style={styles.overlayCard}>
+    <View style={[styles.overlayCard, { maxHeight: '86%' }]}>
       <View style={styles.overlayHeader}>
         <View style={styles.overlayTitleRow}>
           <EllipsisVertical size={16} color="#fafafa" />
@@ -56,7 +56,7 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
         </TouchableOpacity>
       </View>
 
-      <View style={{ gap: 10 }}>
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingBottom: 4 }}>
         <Text style={styles.sectionHeading}>ASPECT RATIO</Text>
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {ASPECT_OPTIONS.map((opt, idx) => {
@@ -117,7 +117,7 @@ export const MoreOptionsOverlay: React.FC<MoreOptionsOverlayProps> = ({
             <Text style={styles.qualityDesc}>Brightness, volume, seek, and 2x hold gestures</Text>
           </View>
         </TouchableOpacity>
-      </View>
+      </ScrollView>
     </View>
   </View>
 );
@@ -274,8 +274,8 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                 <TouchableOpacity
                   key={`sub-${sub.index}`}
                   onPress={() => {
-                    onSelectAiSubtitleTrack?.(null);
                     onSelectSubtitleTrack(sub.index);
+                    if (selectedAiSubtitleId) onSelectAiSubtitleTrack?.(null);
                   }}
                   style={[styles.qualityRow, active && styles.qualityRowActive]}
                 >

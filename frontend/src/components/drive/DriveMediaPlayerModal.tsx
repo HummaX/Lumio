@@ -174,6 +174,47 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
     };
   }, [accountId, item, urls, isVid]);
 
+  const resumeAppliedRef = useRef(false);
+  const persistProgressRef = useRef<(force?: boolean, keepalive?: boolean) => void>(() => {});
+  const handleCloseRef = useRef<() => void>(() => {});
+
+  // Apply resumePos even if getContinueWatching() resolves after onLoadedMetadata already fired
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !isVid || resumeAppliedRef.current || resumePos <= 8) return;
+    if (v.readyState >= 1 && (!v.duration || resumePos < v.duration - 15)) {
+      resumeAppliedRef.current = true;
+      v.currentTime = resumePos;
+      setResumedBanner(`Resumed at ${formatDuration(resumePos)}`);
+      if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = window.setTimeout(() => {
+        bannerTimerRef.current = null;
+        setResumedBanner(null);
+      }, 5000);
+    }
+  }, [resumePos, isVid, urls?.stream_url]);
+
+  // Reset resume guard when switching Drive items
+  useEffect(() => {
+    resumeAppliedRef.current = false;
+  }, [accountId, item?.id]);
+
+  // Flush playback progress on tab close, visibility change, or modal unmount
+  useEffect(() => {
+    if (!item || !isVid) return;
+    const flush = () => persistProgressRef.current(true, true);
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
+      flush();
+    };
+  }, [item, isVid]);
+
   // Keyboard shortcuts for cinema-grade playback
   useEffect(() => {
     if (!item) return;
@@ -194,7 +235,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
           setTranscriptOpen(false);
           return;
         }
-        handleClose();
+        handleCloseRef.current();
         return;
       }
       const v = videoRef.current;
@@ -218,7 +259,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [item, subModalOpen, transcriptOpen, onClose]);
+  }, [item, subModalOpen, transcriptOpen]);
 
   const persistProgress = (force = false, keepalive = false) => {
     const v = videoRef.current;
@@ -242,11 +283,13 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
       )
       .catch(() => {});
   };
+  persistProgressRef.current = persistProgress;
 
   const handleClose = () => {
     persistProgress(true, true);
     onClose();
   };
+  handleCloseRef.current = handleClose;
 
   const cycleSpeed = () => {
     const next = SPEED_OPTIONS[(SPEED_OPTIONS.indexOf(speed) + 1) % SPEED_OPTIONS.length];
@@ -429,7 +472,8 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
             onLoadedMetadata={(e) => {
               const v = e.currentTarget;
               v.playbackRate = speed;
-              if (resumePos > 8 && (!v.duration || resumePos < v.duration - 15)) {
+              if (!resumeAppliedRef.current && resumePos > 8 && (!v.duration || resumePos < v.duration - 15)) {
+                resumeAppliedRef.current = true;
                 v.currentTime = resumePos;
                 setResumedBanner(`Resumed at ${formatDuration(resumePos)}`);
                 if (bannerTimerRef.current !== null) window.clearTimeout(bannerTimerRef.current);
@@ -481,7 +525,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
                 .catch(() => {});
             }}
             crossOrigin="use-credentials"
-            className="max-w-full max-h-[calc(100vh-5.5rem)] rounded-2xl bg-black shadow-2xl border border-white/10"
+            className="max-w-full max-h-[calc(100dvh-5.5rem)] rounded-2xl bg-black shadow-2xl border border-white/10"
           >
             {activeSubId && subTracks.find((t) => t.track_id === activeSubId)?.vtt_url && (
               <track
@@ -497,7 +541,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
           <img
             src={urls.stream_url}
             alt={item.name}
-            className="max-w-full max-h-[calc(100vh-5.5rem)] object-contain rounded-2xl shadow-2xl"
+            className="max-w-full max-h-[calc(100dvh-5.5rem)] object-contain rounded-2xl shadow-2xl"
           />
         ) : isAud ? (
           <div className="w-full max-w-md rounded-2xl bg-[#121416] border border-white/15 p-6 space-y-4 text-center">

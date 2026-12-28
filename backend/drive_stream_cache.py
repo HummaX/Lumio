@@ -57,6 +57,22 @@ class DriveStreamAccelerator:
         self._telemetry.clear()
         self._active_streams.clear()
 
+    def invalidate_file(self, file_id: str) -> None:
+        """Evict cached metadata and RAM blocks for a deleted, trashed, or renamed Drive file."""
+        clean = str(file_id or "").strip()
+        if not clean:
+            return
+        for key in [k for k in self._meta_cache if k[1] == clean]:
+            self._meta_cache.pop(key, None)
+        for key in [k for k in self._blocks if k[1] == clean]:
+            ev = self._blocks.pop(key, None)
+            if ev is not None:
+                self._cache_bytes = max(0, self._cache_bytes - len(ev))
+        for key in [k for k in self._inflight if k[2] == clean]:
+            task = self._inflight.pop(key, None)
+            if task is not None and not task.done():
+                task.cancel()
+
     def _get_sem(self) -> asyncio.Semaphore:
         loop_id = id(asyncio.get_running_loop())
         sem = self._semaphores.get(loop_id)

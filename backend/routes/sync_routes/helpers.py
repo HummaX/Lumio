@@ -165,8 +165,7 @@ async def _purge_disconnected_drive_videos(
         is_drive_item = bool(item.get("drive_file_id")) or str(item.get("source") or "").upper() == "GDRIVE"
         if not is_drive_item:
             continue
-        if _has_existing_local_file(item):
-            continue
+        has_local = _has_existing_local_file(item)
 
         raw_owner = (item.get("owner_username") or "").strip()
         effective_owner = raw_owner or settings.ADMIN_USERNAME
@@ -205,7 +204,19 @@ async def _purge_disconnected_drive_videos(
 
         if should_delete:
             vid = item.get("video_id")
-            if vid and await repo.delete_video(vid):
+            if has_local:
+                # Preserve local file on disk, but detach the disconnected Drive backup link
+                if vid:
+                    await repo.update_video(
+                        str(vid),
+                        {
+                            "source": "LOCAL",
+                            "drive_file_id": None,
+                            "drive_account_id": None,
+                            "drive_account_email": None,
+                        },
+                    )
+            elif vid and await repo.delete_video(vid):
                 removed_count += 1
                 removed_ids.add(str(vid))
         else:
@@ -220,6 +231,14 @@ async def _purge_disconnected_drive_videos(
             await remove_videos_from_all_continue_watching(repo, removed_ids)
         except Exception as exc:
             logger.debug("Continue Watching cleanup after Drive purge skipped: %s", exc)
+        try:
+            try:
+                from backend.subtitle_queue import delete_tracks_for_source
+            except ImportError:
+                from subtitle_queue import delete_tracks_for_source  # type: ignore
+            await delete_tracks_for_source(repo, removed_ids)
+        except Exception:
+            pass
         try:
             try:
                 from backend.routes.health import invalidate_storage_cache

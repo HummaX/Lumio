@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { LumioModal } from './ui/LumioModal';
 import { Image } from 'expo-image';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAndroidSafeInsets } from '../utils/safeArea';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
 import { rgPreloadCache } from '../services/rgPreloadCache';
 import { computePreloadTargets } from '../utils/rgPreloadQueue';
@@ -65,7 +65,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
   onOpenFullPlayer,
   onEndReached,
 }) => {
-  const insets = useSafeAreaInsets();
+  const insets = useAndroidSafeInsets();
   const topInset = Math.max(insets.top + 8, 38);
   const bottomSafe = Math.max(insets.bottom, 16) + 12;
   const [containerHeight, setContainerHeight] = useState(0);
@@ -159,7 +159,10 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     if (items.length > 0 && activeIndex >= items.length) setActiveIndex(items.length - 1);
     for (let offset = 1; offset <= 4; offset += 1) {
       const nextPoster = items[activeIndex + offset]?.posterUrl || items[activeIndex + offset]?.thumbnailUrl;
-      if (nextPoster) Image.prefetch(nextPoster).catch(() => {});
+      if (nextPoster) {
+        const hdrs = headersForRgMediaUrl(nextPoster);
+        Image.prefetch(nextPoster, hdrs ? { headers: hdrs } : undefined).catch(() => {});
+      }
     }
     const targets = computePreloadTargets(items, activeIndex, act.quality, 2);
     if (targets.length > 0) rgPreloadCache.preloadWindow(targets, getRgMediaHeaders());
@@ -219,6 +222,13 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     };
   }, [visible]);
 
+  // Re-align FlatList cleanly when screen height changes (e.g. portrait <-> landscape rotation)
+  useEffect(() => {
+    if (!visible || containerHeight <= 0 || !didInitialAlignRef.current) return;
+    const idx = Math.max(0, Math.min(activeIndexRef.current, items.length - 1));
+    flatListRef.current?.scrollToOffset({ offset: idx * containerHeight, animated: false });
+  }, [containerHeight, visible, items.length]);
+
   if (!visible || items.length === 0) return null;
 
   const initialPoster = items[safeInitialIndex]?.posterUrl || items[safeInitialIndex]?.thumbnailUrl || '';
@@ -237,7 +247,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
         style={styles.modalRoot}
         onLayout={(e) => {
           const h = Math.round(e.nativeEvent.layout.height);
-          if (h >= 360 && Math.abs(h - containerHeight) > 2) setContainerHeight(h);
+          if (h >= 240 && Math.abs(h - containerHeight) > 2) setContainerHeight(h);
         }}
       >
         {containerHeight <= 0 ? (

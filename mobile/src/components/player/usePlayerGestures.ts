@@ -59,6 +59,7 @@ interface UsePlayerGesturesParams {
   setAudioMenuOpen: (v: boolean) => void;
   setBookmarksOpen: (v: boolean) => void;
   setBoost2x: (v: boolean) => void;
+  onPinchAspect?: (targetIdx: 0 | 1) => void;
   onTriggerSkipRipple?: (side: 'left' | 'right', totalSec: number) => void;
   flashBanner: (kind: HudBannerState['kind'], text: string, progress?: number) => void;
   clearBannerSoon: (delayMs?: number) => void;
@@ -231,6 +232,7 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
     seekToAbsolute,
     handleSkipBy,
     wakeHud,
+    onPinchAspect: p.onPinchAspect,
     flashBanner: p.flashBanner,
     clearBannerSoon: p.clearBannerSoon,
   });
@@ -248,6 +250,7 @@ export function usePlayerGestures(p: UsePlayerGesturesParams) {
     seekToAbsolute,
     handleSkipBy,
     wakeHud,
+    onPinchAspect: p.onPinchAspect,
     flashBanner: p.flashBanner,
     clearBannerSoon: p.clearBannerSoon,
   };

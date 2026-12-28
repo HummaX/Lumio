@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, AppState, Platform, StatusBar, StyleSheet, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Haptics from 'expo-haptics';
 import { LumioModal } from './ui/LumioModal';
 import { useAndroidSafeInsets } from '../utils/safeArea';
 import { VideoPlayer, VideoView } from 'expo-video';
@@ -18,6 +20,8 @@ import {
   MoreOptionsOverlay,
 } from './PlayerOverlays';
 import {
+  CAPTION_SIZE_STORAGE_KEY,
+  CaptionSizePreset,
   CinemaVideoPlayerProps,
   EMPTY_SERVER_FETCH,
   FetchStatsState,
@@ -92,6 +96,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
   const [hudVisible, setHudVisible] = useState(true);
   const [locked, setLocked] = useState(false);
   const [aspectIdx, setAspectIdx] = useState(0);
+  const [captionSize, setCaptionSize] = useState<CaptionSizePreset>('normal');
   const [speedIdx, setSpeedIdx] = useState(1);
   const [isLandscape, setIsLandscape] = useState(() => !isPortraitVideoRequest(request));
   const [dimOverlayOpacity, setDimOverlayOpacity] = useState(0);
@@ -177,12 +182,43 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   useEffect(() => {
     mountedRef.current = true;
+    AsyncStorage.getItem(CAPTION_SIZE_STORAGE_KEY)
+      .then((val) => {
+        if (mountedRef.current && (val === 'compact' || val === 'normal' || val === 'large')) {
+          setCaptionSize(val);
+        }
+      })
+      .catch(() => {});
     return () => {
       mountedRef.current = false;
       hlsOpSeqRef.current += 1;
       if (skipRippleTimerRef.current) clearTimeout(skipRippleTimerRef.current);
     };
   }, []);
+
+  const handleSelectCaptionSize = useCallback(
+    (next: CaptionSizePreset) => {
+      setCaptionSize(next);
+      AsyncStorage.setItem(CAPTION_SIZE_STORAGE_KEY, next).catch(() => {});
+      const label = next === 'compact' ? 'Compact' : next === 'large' ? 'Large' : 'Normal';
+      flashBanner('audio', `Captions: ${label}`);
+      clearBannerSoon(950);
+    },
+    [flashBanner, clearBannerSoon]
+  );
+
+  const handlePinchAspect = useCallback(
+    (targetIdx: 0 | 1) => {
+      setAspectIdx((prev) => {
+        if (prev === targetIdx) return prev;
+        Haptics.selectionAsync().catch(() => {});
+        flashBanner('audio', targetIdx === 1 ? 'Zoom: Fill' : 'Zoom: Fit');
+        clearBannerSoon(950);
+        return targetIdx;
+      });
+    },
+    [flashBanner, clearBannerSoon]
+  );
 
   useEffect(() => {
     hlsOpSeqRef.current += 1;
@@ -255,7 +291,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     setDimOverlayOpacity, setHudVisible, setIsBuffering, setStreamOffsetSec, setCurrentTime,
     setKnownDurationSec, setResolvedUri, setHelpOpen, setMoreMenuOpen, setAudioMenuOpen,
     setBookmarksOpen: (openVal: boolean) => { if (!openVal) closeBookmarksOverlay(true); else bookmarks.setOpen(true); },
-    setBoost2x, onTriggerSkipRipple: triggerSkipRipple, flashBanner, clearBannerSoon, onClose,
+    setBoost2x, onPinchAspect: handlePinchAspect, onTriggerSkipRipple: triggerSkipRipple, flashBanner, clearBannerSoon, onClose,
   });
 
   const tracksSprites = usePlayerTracksSprites({
@@ -512,6 +548,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             selectedAudioTrack={selectedAudioTrack} speed={SPEED_OPTIONS[speedIdx]} aspectLabel={aspect.label} bookmarkCount={bookmarks.items.length}
             transcriptOpen={transcriptOpen} canOpenTranscript={aiSubtitleTracks.length > 0 || Boolean(resolvedSubtitleSource && !request.isLocalFile)}
             activeSubtitleText={tracksSprites.activeSubtitleText}
+            captionSize={captionSize}
             onClose={onClose} onMinimize={onMinimize ? () => onMinimize(Math.floor(displayTimeRef.current || 0)) : undefined}
             onOpenBookmarks={() => {
               setAudioMenuOpen(false);
@@ -623,6 +660,8 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             aiSubtitleTracks={aiSubtitleTracks}
             selectedAudioTrack={selectedAudioTrack} selectedSubtitleTrack={selectedSubtitleTrack}
             selectedAiSubtitleId={selectedAiSubtitleId}
+            captionSize={captionSize}
+            onSelectCaptionSize={handleSelectCaptionSize}
             onSelectAudioTrack={tracksSprites.handleSelectAudioTrack} onSelectSubtitleTrack={tracksSprites.handleSelectSubtitleTrack}
             onSelectAiSubtitleTrack={(tr) => {
               loadAiTrackCues(tr);

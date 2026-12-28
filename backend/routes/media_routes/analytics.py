@@ -130,3 +130,14 @@ async def admin_playback_analytics(
     )
     user_storage = await compute_user_storage_quotas(repo, app_settings)
     return {**summary, "user_storage": user_storage}
+
+
+@router.delete("/admin/analytics")
+async def reset_admin_playback_analytics(
+    request: Request,
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Clear all historical playback telemetry events from MongoDB and memory."""
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    deleted_count = await playback_analytics.clear_events_persistent(repo)
+    return {"cleared": True, "deleted_count": deleted_count}

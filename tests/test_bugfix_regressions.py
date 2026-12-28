@@ -2254,6 +2254,172 @@ class BugfixRegressionTests(unittest.TestCase):
         self.assertEqual([t["track_id"] for t in tracks], ["tr_new_b"])
         self.assertTrue(vtt_new.exists())
 
+    def test_admin_reset_playback_analytics_clears_history_and_blocks_non_admin(self):
+        from backend.analytics import playback_analytics
+        from backend.auth import hash_password, rate_limiter
+
+        playback_analytics.clear()
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "admin",
+                    "password_hash": hash_password("AdminPass123!"),
+                    "role": "admin",
+                    "created_at": "2026-12-28T00:00:00Z",
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "viewer1",
+                    "password_hash": hash_password("ViewerPass123!"),
+                    "role": "viewer",
+                    "created_at": "2026-12-28T00:00:00Z",
+                }
+            )
+        )
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            admin_tok = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "AdminPass123!"},
+            ).json()["access_token"]
+            viewer_tok = client.post(
+                "/api/auth/token",
+                json={"username": "viewer1", "password": "ViewerPass123!"},
+            ).json()["access_token"]
+            admin_h = {"Authorization": f"Bearer {admin_tok}"}
+            viewer_h = {"Authorization": f"Bearer {viewer_tok}"}
+
+            # Viewer logs a playback event
+            rec = client.post(
+                "/api/media/telemetry/playback",
+                json={"video_id": "v1", "startup_ms": 950, "rebuffer_count": 2, "platform": "android"},
+                headers=viewer_h,
+            )
+            self.assertEqual(rec.status_code, 200)
+            before = client.get("/api/media/admin/analytics?days=7", headers=admin_h).json()
+            self.assertGreaterEqual(before["total_plays"], 1)
+            self.assertGreaterEqual(before["total_rebuffers"], 2)
+
+            # Non-admin cannot reset analytics
+            self.assertEqual(client.delete("/api/media/admin/analytics", headers=viewer_h).status_code, 403)
+
+            # Admin resets analytics -> counts drop cleanly to 0
+            cleared = client.delete("/api/media/admin/analytics", headers=admin_h)
+            self.assertEqual(cleared.status_code, 200)
+            self.assertTrue(cleared.json()["cleared"])
+            self.assertGreaterEqual(cleared.json()["deleted_count"], 1)
+
+            after = client.get("/api/media/admin/analytics?days=7", headers=admin_h).json()
+            self.assertEqual(after["total_plays"], 0)
+            self.assertEqual(after["total_rebuffers"], 0)
+            self.assertEqual(after["total_errors"], 0)
+
+    def test_storage_auto_evict_guard_only_evicts_non_vault_drive_backed_copies(self):
+        from collections import namedtuple
+        from backend.routes.health_storage import (
+            evict_oldest_drive_backed_local_files,
+            get_storage_evict_status,
+            save_storage_evict_policy,
+        )
+
+        videos_dir = self.storage / "videos"
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+
+        drive_pub_file = videos_dir / "drive_pub.mp4"
+        drive_pub_file.write_bytes(b"DRIVE_PUBLIC_BYTES" * 2048)
+
+        vault_drive_file = videos_dir / "vault_secret.mp4"
+        vault_drive_file.write_bytes(b"VAULT_SECRET_BYTES" * 1024)
+
+        local_only_file = videos_dir / "local_unbacked.mp4"
+        local_only_file.write_bytes(b"LOCAL_ONLY_BYTES" * 1024)
+
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "v-drive-pub",
+                    "title": "Public Drive Movie",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gd_pub_1",
+                    "local_path": str(drive_pub_file),
+                    "file_size_bytes": drive_pub_file.stat().st_size,
+                    "status": "LOCAL_READY",
+                    "is_hidden": False,
+                    "created_at": "2026-12-01T00:00:00Z",
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "v-vault-drive",
+                    "title": "Vault Drive Video",
+                    "source": "GDRIVE",
+                    "drive_file_id": "gd_vault_1",
+                    "local_path": str(vault_drive_file),
+                    "file_size_bytes": vault_drive_file.stat().st_size,
+                    "status": "LOCAL_READY",
+                    "is_hidden": True,
+                    "created_at": "2026-11-01T00:00:00Z",
+                }
+            )
+        )
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "v-local-unbacked",
+                    "title": "Local Unbacked Video",
+                    "source": "UPLOAD",
+                    "drive_file_id": None,
+                    "local_path": str(local_only_file),
+                    "file_size_bytes": local_only_file.stat().st_size,
+                    "status": "LOCAL_READY",
+                    "is_hidden": False,
+                    "created_at": "2026-10-01T00:00:00Z",
+                }
+            )
+        )
+
+        # Disabled by default -> automatic run does nothing even at 90% disk usage
+        Usage = namedtuple("usage", ["total", "used", "free"])
+        high_usage = Usage(total=100 * 1024 * 1024, used=90 * 1024 * 1024, free=10 * 1024 * 1024)
+        with patch("backend.routes.health_storage.shutil.disk_usage", return_value=high_usage):
+            status_before = asyncio.run(get_storage_evict_status(self.repo, cfg))
+            self.assertFalse(status_before["enabled"])
+            self.assertEqual(status_before["eligible_count"], 1)
+
+            res_disabled = asyncio.run(evict_oldest_drive_backed_local_files(self.repo, cfg, force=False))
+            self.assertFalse(res_disabled["triggered"])
+            self.assertTrue(drive_pub_file.exists())
+
+            # Enable guard -> evicts ONLY non-Vault Drive-backed copy; Vault & unbacked stay intact!
+            asyncio.run(save_storage_evict_policy(self.repo, enabled=True, threshold_pct=85))
+            res_enabled = asyncio.run(evict_oldest_drive_backed_local_files(self.repo, cfg, force=False))
+            self.assertTrue(res_enabled["triggered"])
+            self.assertEqual(res_enabled["evicted_count"], 1)
+            self.assertEqual(res_enabled["evicted_video_ids"], ["v-drive-pub"])
+            self.assertFalse(drive_pub_file.exists())
+            self.assertTrue(vault_drive_file.exists(), "Vault items must NEVER be auto-evicted")
+            self.assertTrue(local_only_file.exists(), "Unbacked local files must NEVER be auto-evicted")
+
+        evicted_doc = asyncio.run(self.repo.get_by_id("v-drive-pub"))
+        self.assertEqual(evicted_doc["status"], "REMOTE_ONLY")
+        self.assertIsNone(evicted_doc["local_path"])
+
 
 if __name__ == "__main__":
     unittest.main()

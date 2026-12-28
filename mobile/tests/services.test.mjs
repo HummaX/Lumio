@@ -521,7 +521,7 @@ https://cdn.example.com/sprites.jpg#xywh=160,0,160,90
   assert.equal(findSpriteCueAt([], 5), null);
 
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCBrowserBridgeModule.kt'), 'utf8');
   assert.match(pluginSrc, /fun getCookiesForUrl/);
 });
 
@@ -594,7 +594,11 @@ test('embed HTML wrappers are rejected while real CDN streams, /get_video, and n
   assert.equal(looksLikeHtmlOrPlaylistPayload('\x00\x00\x00 ftypisom'), false);
 
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  const pluginSrc = [
+    fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8'),
+    fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCAdBlockEngine.java'), 'utf8'),
+    fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCBrowserBridgeModule.kt'), 'utf8'),
+  ].join('\n');
   assert.match(pluginSrc, /inspectMediaRequest/);
   assert.match(pluginSrc, /setMediaListener/);
   assert.match(pluginSrc, /CCWebViewMedia/);
@@ -669,7 +673,7 @@ test('browser comfort: search engines, strict redirect lock, auto-mute/gate scri
   assert.doesNotThrow(() => new Function(comfortScript));
 
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCBrowserBridgeModule.kt'), 'utf8');
   assert.match(pluginSrc, /fun setKeepScreenOn/);
   assert.doesNotMatch(pluginSrc, /fun setSecureWindow/);
   assert.doesNotMatch(pluginSrc, /fun canUseBiometrics/);
@@ -809,7 +813,11 @@ test('summarizeActiveDownloadsForNotification aggregates count, progress, and sp
 
 test('withNativeAdblock plugin registers Android foreground download service with wake/wifi lock cleanup', () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  const pluginSrc = [
+    fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8'),
+    fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCDownloadService.kt'), 'utf8'),
+    fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCBrowserBridgeModule.kt'), 'utf8'),
+  ].join('\n');
   assert.match(pluginSrc, /class CCDownloadService : Service\(\)/);
   assert.match(pluginSrc, /FOREGROUND_SERVICE_TYPE_DATA_SYNC/);
   assert.match(pluginSrc, /android:foregroundServiceType': 'dataSync'/);
@@ -928,7 +936,10 @@ test('computeCumulativeSkip stacks double-tap jumps and native adblock syncs cus
   assert.equal(combo.totalSec, 10);
 
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const pluginSrc = fs.readFileSync(path.join(here, '..', 'plugins', 'withNativeAdblock.js'), 'utf8');
+  const pluginSrc = [
+    fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCAdBlockEngine.java'), 'utf8'),
+    fs.readFileSync(path.join(here, '..', 'plugins', 'android-src', 'CCBrowserBridgeModule.kt'), 'utf8'),
+  ].join('\n');
   assert.match(pluginSrc, /customBlockedDomains/);
   assert.match(pluginSrc, /remoteBlockedDomains/);
   assert.match(pluginSrc, /fun setCustomBlockedDomains\(/);

@@ -1,5 +1,5 @@
-import React from 'react';
-import { Activity, Database, Globe, Smartphone } from 'lucide-react';
+import React, { useState } from 'react';
+import { Activity, Database, Globe, Loader2, RotateCcw, Smartphone } from 'lucide-react';
 import { PlaybackAnalyticsData } from '../../types';
 import { formatBytes } from '../../utils/format';
 
@@ -8,6 +8,7 @@ interface AdminAnalyticsSectionProps {
   windowDays?: number;
   onChangeWindowDays?: (days: number) => void;
   onRefresh: () => void;
+  onReset?: () => Promise<void> | void;
 }
 
 const WINDOW_CHOICES: Array<{ days: number; label: string }> = [
@@ -22,7 +23,18 @@ export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
   windowDays = 7,
   onChangeWindowDays,
   onRefresh,
+  onReset,
 }) => {
+  const [resetting, setResetting] = useState(false);
+  const handleReset = async () => {
+    if (!onReset || resetting) return;
+    setResetting(true);
+    try {
+      await onReset();
+    } finally {
+      setResetting(false);
+    }
+  };
   const daily = analytics.daily_trend || [];
   const maxDailyPlays = Math.max(1, ...daily.map((d) => d.plays));
   const webStats = analytics.by_platform?.web;
@@ -76,6 +88,18 @@ export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
           >
             Refresh
           </button>
+          {onReset && (
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={handleReset}
+              title="Clear all historical playback telemetry events (keeps user storage quotas)"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-[11px] font-mono text-rose-200 border border-rose-400/25 transition disabled:opacity-50"
+            >
+              {resetting ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+              <span>Reset</span>
+            </button>
+          )}
         </div>
       </div>
 

@@ -7,6 +7,7 @@ import { SpriteCue } from '../../utils/spriteParser';
 import { formatCleanTitle, formatDuration } from '../../utils/format';
 import { LinearFade } from '../ui/LinearFade';
 import { PlayerSeekBar } from '../PlayerSeekBar';
+import { CAPTION_SIZE_OPTIONS, CaptionSizePreset } from './playerTypes';
 import { hudStyles as styles } from './playerHudStyles';
 
 const TOP_HUD_FADE_COLORS = ['rgba(4,8,20,0.92)', 'rgba(4,8,20,0.52)', 'rgba(4,8,20,0)'] as const;
@@ -39,6 +40,7 @@ interface PlayerHudOverlayProps {
   transcriptOpen?: boolean;
   canOpenTranscript?: boolean;
   activeSubtitleText: string | null;
+  captionSize?: CaptionSizePreset;
   onClose: () => void;
   onMinimize?: (currentPositionSec: number) => void;
   onOpenBookmarks?: () => void;
@@ -81,6 +83,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   transcriptOpen = false,
   canOpenTranscript = false,
   activeSubtitleText,
+  captionSize = 'normal',
   onClose,
   onMinimize,
   onOpenBookmarks,
@@ -106,12 +109,14 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   const pillStyle = isNarrow ? styles.iconPillCompact : styles.iconPill;
   const iconSz = isNarrow ? 16 : 19;
 
-  // Screen-scaled cinema subtitle typography (compact & crisp across small phones, tablets, portrait & landscape)
-  const captionFontSize = compact
+  // Screen-scaled cinema subtitle typography scaled by user's Compact / Normal / Large preference
+  const baseCaptionFontSize = compact
     ? 11.5
     : isLandscape
       ? Math.min(14.5, Math.max(12, Math.round(winH * 0.034)))
       : Math.min(13, Math.max(11.5, Math.round(winW * 0.031)));
+  const captionScale = CAPTION_SIZE_OPTIONS.find((o) => o.key === captionSize)?.scale ?? 1.0;
+  const captionFontSize = Math.round(Math.min(20, Math.max(10, baseCaptionFontSize * captionScale)) * 10) / 10;
   const captionLineHeight = Math.round(captionFontSize * 1.35);
   const captionBottom = compact
     ? hudVisible && !locked

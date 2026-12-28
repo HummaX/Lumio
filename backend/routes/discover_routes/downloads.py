@@ -75,8 +75,13 @@ async def download_discover_stream(
         from routes.media import _ensure_ssd_reserve_available
 
     app_settings = _get_settings(request)
-    _ensure_ssd_reserve_available(app_settings)
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    try:
+        from backend.routes.media_routes.helpers import _maybe_auto_evict_before_write
+    except ImportError:
+        from routes.media_routes.helpers import _maybe_auto_evict_before_write  # type: ignore
+    await _maybe_auto_evict_before_write(repo, app_settings)
+    _ensure_ssd_reserve_available(app_settings)
     transfers = _get_transfers(request)
 
     file_idx = int(payload.file_idx or 0)

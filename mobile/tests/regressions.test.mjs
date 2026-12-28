@@ -106,7 +106,10 @@ test('Regression: App.tsx wires emitModalToast in notify and passes !vaultOpen t
 });
 
 test('Regression: native Android plugin provides setWebViewsPaused and setImmersiveMode across Dialog windows', () => {
-  const src = readMobileFile('plugins/withNativeAdblock.js');
+  const src = [
+    readMobileFile('plugins/withNativeAdblock.js'),
+    readMobileFile('plugins/android-src/CCBrowserBridgeModule.kt'),
+  ].join('\n');
 
   assert.match(src, /fun setWebViewsPaused\(paused:\s*Boolean\)/, 'Missing native setWebViewsPaused method');
   assert.match(src, /v\.onPause\(\)/, 'setWebViewsPaused must call WebView.onPause()');
@@ -313,4 +316,25 @@ test('Regression: Non-admin users never see VPN status, lock suite & Play Next a
 
   const drive = readMobileFile('src/screens/DriveScreen.tsx');
   assert.match(drive, /BackHandler\.addEventListener\('hardwareBackPress'/, 'DriveScreen must handle Android hardware Back for folder breadcrumbs & multi-select');
+});
+
+test('Regression: Mobile player supports 2-finger pinch-to-zoom Fit/Fill and persisted Compact/Normal/Large caption sizes', () => {
+  const responder = readMobileFile('src/components/player/buildPlayerPanResponder.ts');
+  assert.match(responder, /getPinchDistance/, 'buildPlayerPanResponder must compute 2-finger pinch distance');
+  assert.match(responder, /touches\.length >= 2/, 'buildPlayerPanResponder must detect 2-finger pinch touches');
+  assert.match(responder, /onPinchAspect\?\.\(1\)/, 'Pinch out must switch to Fill (index 1)');
+  assert.match(responder, /onPinchAspect\?\.\(0\)/, 'Pinch in must switch to Fit (index 0)');
+
+  const player = readMobileFile('src/components/CinemaVideoPlayer.tsx');
+  assert.match(player, /CAPTION_SIZE_STORAGE_KEY/, 'CinemaVideoPlayer must persist caption size in AsyncStorage');
+  assert.match(player, /handlePinchAspect/, 'CinemaVideoPlayer must wire handlePinchAspect to usePlayerGestures');
+  assert.match(player, /captionSize=\{captionSize\}/, 'CinemaVideoPlayer must pass captionSize to HUD and AudioSubtitlesOverlay');
+
+  const overlays = readMobileFile('src/components/PlayerOverlays.tsx');
+  assert.match(overlays, /CAPTION SIZE/, 'AudioSubtitlesOverlay must render CAPTION SIZE selector');
+  assert.match(overlays, /CAPTION_SIZE_OPTIONS/, 'AudioSubtitlesOverlay must map CAPTION_SIZE_OPTIONS');
+
+  const hud = readMobileFile('src/components/player/PlayerHudOverlay.tsx');
+  assert.match(hud, /captionSize = 'normal'/, 'PlayerHudOverlay must accept captionSize prop');
+  assert.match(hud, /captionScale/, 'PlayerHudOverlay must scale captionFontSize by captionScale');
 });

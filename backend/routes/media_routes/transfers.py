@@ -64,8 +64,10 @@ async def ingest_external_url(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    _dep("_ensure_ssd_reserve_available", _ensure_ssd_reserve_available)(app_settings)
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    from .helpers import _maybe_auto_evict_before_write
+    await _maybe_auto_evict_before_write(repo, app_settings)
+    _dep("_ensure_ssd_reserve_available", _ensure_ssd_reserve_available)(app_settings)
     transfers = _get_transfers(request)
 
     parsed_path = urlparse(url).path

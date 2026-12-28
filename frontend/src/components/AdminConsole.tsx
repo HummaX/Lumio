@@ -9,6 +9,7 @@ import {
   Shield,
   Users,
 } from 'lucide-react';
+import { api } from '../api/client';
 import { Theme } from '../hooks/useTheme';
 import { useTransfersState } from '../contexts/TransfersContext';
 import { formatBytes, formatUptime } from '../utils/format';
@@ -340,6 +341,27 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   windowDays={data.analyticsDays}
                   onChangeWindowDays={data.setAnalyticsDays}
                   onRefresh={() => data.loadAnalytics(data.analyticsDays)}
+                  onReset={async () => {
+                    const ok = await onRequestConfirm({
+                      title: 'Reset Playback Stats',
+                      message:
+                        'Clear all historical startup, rebuffer, and error telemetry events? User storage quotas and media files remain untouched.',
+                      confirmLabel: 'Reset Stats',
+                    });
+                    if (!ok) return;
+                    try {
+                      const res = await api.resetAdminAnalytics();
+                      onNotify(
+                        res.deleted_count > 0
+                          ? `Cleared ${res.deleted_count} playback telemetry event(s)`
+                          : 'Playback telemetry stats reset',
+                        'success'
+                      );
+                      await data.loadAnalytics(data.analyticsDays);
+                    } catch (err: unknown) {
+                      onNotify(err instanceof Error ? err.message : 'Failed to reset telemetry', 'error');
+                    }
+                  }}
                 />
               )}
             </div>

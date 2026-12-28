@@ -48,39 +48,27 @@ class DockerComposeVpnTests(unittest.TestCase):
             data = yaml.safe_load(compose_text)
             services = data["services"]
             self.assertIn("gluetun", services)
-            self.assertIn("stremio", services)
             gluetun = services["gluetun"]
-            stremio = services["stremio"]
             qbittorrent = services["qbittorrent"]
             self.assertEqual(gluetun["image"], "qmcgaw/gluetun:latest")
             self.assertIn("NET_ADMIN", gluetun["cap_add"])
-            self.assertIn("127.0.0.1:11470:11470", gluetun["ports"])
-            self.assertIn("127.0.0.1:8080:8080", gluetun["ports"])
-            self.assertIn("127.0.0.1:8001:8000", gluetun["ports"])
             gluetun_env = "\n".join(str(x) for x in gluetun["environment"])
             self.assertIn("FIREWALL_INPUT_PORTS=${FIREWALL_INPUT_PORTS:-11470,8000,8080,8888}", gluetun_env)
-            for port_map in gluetun["ports"]:
+            for port_map in gluetun.get("ports", []):
                 self.assertTrue(str(port_map).startswith("127.0.0.1:"))
             self.assertEqual(qbittorrent["image"], "lscr.io/linuxserver/qbittorrent:latest")
             self.assertEqual(qbittorrent["network_mode"], "service:gluetun")
             self.assertNotIn("ports", qbittorrent)
-            self.assertEqual(stremio["image"], "stremio/server:latest")
-            self.assertEqual(stremio["network_mode"], "service:gluetun")
-            self.assertEqual(stremio.get("profiles"), ["optional"])
-            self.assertNotIn("ports", stremio)
-            self.assertEqual(services["jdownloader"].get("profiles"), ["optional"])
-            self.assertEqual(services["mongo-express"].get("profiles"), ["optional"])
-            env_list = stremio["environment"]
-            self.assertIn("NO_CORS=1", env_list)
-            self.assertIn("CASTING_DISABLED=1", env_list)
-            self.assertIn("./stremio-cache:/root/.stremio-server", stremio["volumes"])
+            self.assertNotIn("stremio", services)
+            self.assertNotIn("jdownloader", services)
+            self.assertNotIn("mongo-express", services)
+            self.assertNotIn("media-worker", services)
+            self.assertNotIn("nginx", services)
+            self.assertIn("caddy", services)
         except ImportError:
             self.assertIn("qmcgaw/gluetun:latest", compose_text)
-            self.assertIn("127.0.0.1:11470:11470", compose_text)
-            self.assertIn("127.0.0.1:8080:8080", compose_text)
             self.assertIn('network_mode: "service:gluetun"', compose_text)
-            self.assertIn("NO_CORS=1", compose_text)
-            self.assertIn("CASTING_DISABLED=1", compose_text)
+            self.assertIn("caddy:2-alpine", compose_text)
 
     def test_ramdisk_and_start_scripts_exist(self):
         ram_sh = (ROOT / "scripts" / "setup-ramdisk.sh").read_text(encoding="utf-8")
@@ -90,37 +78,29 @@ class DockerComposeVpnTests(unittest.TestCase):
         self.assertFalse((ROOT / "scripts" / "cleanup-cache.sh").exists())
         start_sh = (ROOT / "start.sh").read_text(encoding="utf-8")
         self.assertIn("docker compose up -d --build", start_sh)
-        self.assertIn("docker compose rm -sf stremio", start_sh)
         self.assertIn("docker compose up -d --force-recreate qbittorrent", start_sh)
         self.assertIn("APP_GIT_COMMIT", start_sh)
         self.assertIn("APP_LAST_UPDATED", start_sh)
         self.assertIn("qBittorrent.conf", start_sh)
         self.assertIn("AuthSubnetWhitelist", start_sh)
-        self.assertIn("server-settings.json", start_sh)
-        self.assertIn("btMaxConnections", start_sh)
         self.assertIn("setup-ramdisk.sh", start_sh)
-        self.assertIn("JDOWNLOADER_PASSWORD", start_sh)
+        self.assertIn("MONGODB_URL", start_sh)
         self.assertIn("MONGO_INITDB_ROOT_USERNAME", start_sh)
         self.assertIn("for k, ex_v in example_vals.items():", start_sh)
         self.assertIn("QBITTORRENT_URL", start_sh)
-        self.assertIn("STREMIO_SERVER_URL", start_sh)
-        self.assertIn("http://gluetun:11470", start_sh)
         self.assertIn("path_keys = {\"STORAGE_DIR\", \"HLS_RAM_DIR\", \"SPRITES_DIR\"}", start_sh)
         self.assertIn("chown -R 10001:10001", start_sh)
         env_ex = (ROOT / ".env.example").read_text(encoding="utf-8")
         self.assertIn("QBITTORRENT_URL=http://gluetun:8080", env_ex)
-        self.assertIn("STREMIO_SERVER_URL=http://gluetun:11470", env_ex)
         self.assertIn("FIREWALL_INPUT_PORTS=11470,8000,8080", env_ex)
         self.assertIn("FIREWALL_OUTBOUND_SUBNETS=172.16.0.0/12,192.168.0.0/16,10.0.0.0/8", env_ex)
         compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
         self.assertIn("./backend:/app/backend:ro", compose_text)
         self.assertNotIn("./backend:/app:ro", compose_text)
-        nginx_text = (ROOT / "nginx" / "nginx.conf").read_text(encoding="utf-8")
-        self.assertIn("resolver 127.0.0.11", nginx_text)
-        self.assertIn("set $backend_upstream http://backend:8000;", nginx_text)
-        self.assertIn("X-Forwarded-For $remote_addr;", nginx_text)
-        self.assertNotIn("$proxy_add_x_forwarded_for", nginx_text)
-        self.assertNotIn("upstream backend_nodes", nginx_text)
+        caddy_text = (ROOT / "Caddyfile").read_text(encoding="utf-8")
+        self.assertIn("reverse_proxy go-streamer:8090 backend:8000", caddy_text)
+        self.assertIn("header_up -CF-Connecting-IP", caddy_text)
+        self.assertNotIn("/ws/transfers", caddy_text)
 
 
 class HLSAndSpriteUnitTests(unittest.TestCase):
@@ -709,6 +689,8 @@ class DiscoverHLSRouteTests(unittest.TestCase):
             STREAM_PROVIDER_URL="https://torrentio.example.test",
             REQUIRE_VPN_FOR_DISCOVER=True,
             GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
             DISABLE_AUTH=True,
         )
         vpn_box = {"running": False}
@@ -922,6 +904,8 @@ class DiscoverHLSRouteTests(unittest.TestCase):
             STREAM_ENGINE_URL="http://127.0.0.1:11470",
             REQUIRE_VPN_FOR_DISCOVER=True,
             GLUETUN_CONTROL_URL="http://127.0.0.1:8001",
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
             DISABLE_AUTH=True,
         )
         vpn_box = {"running": False}
@@ -1054,10 +1038,10 @@ class DiscoverHLSRouteTests(unittest.TestCase):
 
         with patch("backend.config.shutil.disk_usage", return_value=_FakeUsage()):
             self.assertEqual(cfg.effective_min_free_disk_bytes(Path(cfg.STORAGE_DIR)), 40 * 1024**3)
-            self.assertEqual(cfg.processing_disk_budget_bytes(Path(cfg.STORAGE_DIR)), 360 * 1024**3)
             summary = cfg.resource_budget_summary()
             self.assertEqual(summary["processing_ratio"], 0.90)
             self.assertEqual(summary["reserved_ratio"], 0.10)
+            self.assertEqual(summary["disk_budget_gb"], 360.0)
             self.assertEqual(summary["disk_reserve_gb"], 40.0)
 
         compose_text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
@@ -1447,6 +1431,8 @@ class DiscoverHLSRouteTests(unittest.TestCase):
             SPRITES_DIR=str(Path(self.tmp.name) / "qb_sprites"),
             TORRENT_CLIENT_URL="http://gluetun:8080",
             REQUIRE_VPN_FOR_DISCOVER=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
             DISABLE_AUTH=True,
         )
         ih_complete = "f" * 40
@@ -1513,7 +1499,10 @@ class DiscoverHLSRouteTests(unittest.TestCase):
                     time.sleep(0.05)
                 final_doc = client.get(f"/api/media/{vid_complete}").json()
                 self.assertEqual(final_doc["status"], "LOCAL_READY")
-                self.assertTrue((q_settings.videos_dir / f"{vid_complete}.mkv").is_file())
+                final_path = Path(final_doc["local_path"])
+                self.assertTrue(final_path.is_file())
+                self.assertEqual(final_path.suffix.lower(), ".mkv")
+                self.assertEqual(final_path.parent.resolve(), q_settings.videos_dir.resolve())
                 self.assertIn((ih_complete, False), torrent_state["deleted"])
 
                 # Clear finished removes completed card from transfers
@@ -1624,7 +1613,7 @@ class DiscoverHLSRouteTests(unittest.TestCase):
             async def __aexit__(self, *args):
                 return False
 
-            async def post(self, url, data=None):
+            async def post(self, url, data=None, headers=None):
                 post_calls.append((url, data))
                 return _Resp(200)
 
@@ -1663,6 +1652,8 @@ class DiscoverHLSRouteTests(unittest.TestCase):
             SPRITES_DIR=str(Path(self.tmp.name) / "pack_sprites"),
             TORRENT_CLIENT_URL="http://gluetun:8080",
             REQUIRE_VPN_FOR_DISCOVER=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
             DISABLE_AUTH=True,
         )
         ih_pack = "b" * 40
@@ -1809,9 +1800,14 @@ class DiscoverHLSRouteTests(unittest.TestCase):
                     if doc2.get("status") == "LOCAL_READY":
                         break
                     time.sleep(0.05)
-                self.assertEqual(client.get(f"/api/media/{vid_ep2}").json()["status"], "LOCAL_READY")
-                self.assertTrue((cfg.videos_dir / f"{vid_ep1}.mkv").is_file())
-                self.assertTrue((cfg.videos_dir / f"{vid_ep2}.mkv").is_file())
+                doc1_ready = client.get(f"/api/media/{vid_ep1}").json()
+                doc2_ready = client.get(f"/api/media/{vid_ep2}").json()
+                self.assertEqual(doc2_ready["status"], "LOCAL_READY")
+                for ep_doc in (doc1_ready, doc2_ready):
+                    ep_p = Path(ep_doc["local_path"])
+                    self.assertTrue(ep_p.is_file())
+                    self.assertEqual(ep_p.suffix.lower(), ".mkv")
+                    self.assertEqual(ep_p.parent.resolve(), cfg.videos_dir.resolve())
                 self.assertIn((ih_pack, False), state["deleted"])
 
                 # Selective cancellation of 1 episode in a 2-episode pack only skips its file priority
@@ -1918,10 +1914,11 @@ class DiscoverHLSRouteTests(unittest.TestCase):
         self.assertEqual(parsed_tor["clean_name"], "Blade Runner 2099 S01E01")
         self.assertEqual(parsed_tor["year"], "")
 
-        # 2. extract_client_ip prefers CF-Connecting-IP and non-private X-Forwarded-For over Docker proxy IP
+        # 2. extract_client_ip prefers CF-Connecting-IP (when trusted) and non-private X-Forwarded-For over Docker proxy IP
         req_cf = SimpleNamespace(
             headers={"CF-Connecting-IP": "203.0.113.42", "X-Forwarded-For": "172.18.0.7"},
             client=SimpleNamespace(host="172.18.0.7"),
+            app=SimpleNamespace(state=SimpleNamespace(settings=SimpleNamespace(TRUST_CF_CONNECTING_IP=True))),
         )
         self.assertEqual(extract_client_ip(req_cf), "203.0.113.42")
         req_xff = SimpleNamespace(

@@ -9,6 +9,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
 
 try:
     from backend.auth import decode_access_token, device_session_store, require_admin
@@ -20,7 +21,10 @@ try:
         _dir_size_bytes,
         _get_build_metadata,
         compute_storage_breakdown,
+        evict_oldest_drive_backed_local_files,
+        get_storage_evict_status,
         invalidate_storage_cache,
+        save_storage_evict_policy,
     )
 except ImportError:
     from auth import decode_access_token, device_session_store, require_admin
@@ -32,8 +36,16 @@ except ImportError:
         _dir_size_bytes,
         _get_build_metadata,
         compute_storage_breakdown,
+        evict_oldest_drive_backed_local_files,
+        get_storage_evict_status,
         invalidate_storage_cache,
+        save_storage_evict_policy,
     )
+
+
+class StoragePolicyUpdateRequest(BaseModel):
+    enabled: Optional[bool] = None
+    threshold_pct: Optional[int] = Field(default=None, ge=50, le=95)
 
 router = APIRouter(prefix="/api", tags=["health"])
 APP_START_TIME = time.time()
@@ -230,6 +242,38 @@ async def get_storage_breakdown(request: Request) -> Dict[str, Any]:
     app_settings = getattr(request.app.state, "settings", None) or global_settings
     repo = getattr(request.app.state, "repository", None) or get_repository()
     return await compute_storage_breakdown(app_settings, repo)
+
+
+@router.get("/health/storage-policy", dependencies=[Depends(require_admin)])
+async def get_storage_policy(request: Request) -> Dict[str, Any]:
+    """Return the optional 85% auto-evict Drive-backed disk guard policy and reclaimable summary."""
+    app_settings = getattr(request.app.state, "settings", None) or global_settings
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    return await get_storage_evict_status(repo, app_settings)
+
+
+@router.post("/health/storage-policy", dependencies=[Depends(require_admin)])
+async def update_storage_policy(
+    payload: StoragePolicyUpdateRequest,
+    request: Request,
+) -> Dict[str, Any]:
+    """Enable/disable or tune the optional 85% auto-evict Drive-backed disk guard."""
+    app_settings = getattr(request.app.state, "settings", None) or global_settings
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    await save_storage_evict_policy(
+        repo,
+        enabled=payload.enabled,
+        threshold_pct=payload.threshold_pct,
+    )
+    return await get_storage_evict_status(repo, app_settings)
+
+
+@router.post("/health/storage-evict", dependencies=[Depends(require_admin)])
+async def run_storage_evict_now(request: Request) -> Dict[str, Any]:
+    """Manually convert non-Vault Google-Drive-backed local copies back to Cloud-Only to free SSD space."""
+    app_settings = getattr(request.app.state, "settings", None) or global_settings
+    repo = getattr(request.app.state, "repository", None) or get_repository()
+    return await evict_oldest_drive_backed_local_files(repo, app_settings, force=True)
 
 
 @router.get("/health/live")

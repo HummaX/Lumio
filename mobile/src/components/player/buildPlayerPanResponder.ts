@@ -24,6 +24,7 @@ export interface PlayerGestureLiveState {
   seekToAbsolute: (sec: number) => void;
   handleSkipBy: (delta: number, cumulativeTotalSec?: number) => void;
   wakeHud: () => void;
+  onPinchAspect?: (targetIdx: 0 | 1) => void;
   flashBanner: (kind: HudBannerState['kind'], text: string, progress?: number) => void;
   clearBannerSoon: (delayMs?: number) => void;
 }
@@ -52,6 +53,15 @@ interface BuildPanResponderParams {
 export function buildPlayerPanResponder(p: BuildPanResponderParams) {
   let boost2xActive = false;
   let skipCombo: SkipComboState = { side: null, totalSec: 0, expiresAt: 0 };
+  let pinchStartDist = 0;
+  let pinchTriggered = false;
+
+  const getPinchDistance = (touches?: ReadonlyArray<{ pageX: number; pageY: number }>) => {
+    if (!touches || touches.length < 2) return 0;
+    const dx = touches[0].pageX - touches[1].pageX;
+    const dy = touches[0].pageY - touches[1].pageY;
+    return Math.hypot(dx, dy);
+  };
 
   const stopBoostIfActive = () => {
     const cur = p.live.current;
@@ -70,6 +80,9 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderGrant: (evt) => {
+      pinchStartDist = 0;
+      pinchTriggered = false;
+      const touches = evt.nativeEvent.touches;
       const pageX = Number.isFinite(evt.nativeEvent.pageX) ? evt.nativeEvent.pageX : evt.nativeEvent.locationX;
       const width = Dimensions.get('window').width || 400;
       const isLeft = pageX < width * 0.5;
@@ -79,6 +92,10 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         startVal: isLeft ? p.brightnessRef.current : p.volumeRef.current,
         seekTarget: p.displayTimeRef.current,
       };
+      if (touches && touches.length >= 2) {
+        pinchStartDist = getPinchDistance(touches);
+        return;
+      }
       const cur = p.live.current;
       if (
         !cur.locked &&
@@ -90,7 +107,7 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
       ) {
         p.longPressTimerRef.current = setTimeout(() => {
           p.longPressTimerRef.current = null;
-          if (p.gestureRef.current.mode === 'none') {
+          if (p.gestureRef.current.mode === 'none' && pinchStartDist === 0) {
             boost2xActive = true;
             p.setBoost2x(true);
             p.setHudVisible(false);
@@ -102,15 +119,43 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
         }, 320);
       }
     },
-    onPanResponderMove: (_evt, gs) => {
+    onPanResponderMove: (evt, gs) => {
       if (boost2xActive) return;
+      const cur = p.live.current;
+      const touches = evt.nativeEvent.touches;
+      if (touches && touches.length >= 2) {
+        if (p.longPressTimerRef.current) {
+          clearTimeout(p.longPressTimerRef.current);
+          p.longPressTimerRef.current = null;
+        }
+        p.gestureRef.current.mode = 'none';
+        if (cur.locked || cur.audioMenuOpen || cur.helpOpen || cur.moreMenuOpen || cur.bookmarksOpen) return;
+        const dist = getPinchDistance(touches);
+        if (pinchStartDist <= 0) {
+          pinchStartDist = dist;
+          return;
+        }
+        if (!pinchTriggered) {
+          const delta = dist - pinchStartDist;
+          if (delta > 28) {
+            pinchTriggered = true;
+            cur.onPinchAspect?.(1);
+          } else if (delta < -28) {
+            pinchTriggered = true;
+            cur.onPinchAspect?.(0);
+          }
+        }
+        return;
+      }
+      // Suppress single-finger drag immediately after lifting one finger from a pinch
+      if (pinchStartDist > 0) return;
+
       if (Math.abs(gs.dx) > 10 || Math.abs(gs.dy) > 10) {
         if (p.longPressTimerRef.current) {
           clearTimeout(p.longPressTimerRef.current);
           p.longPressTimerRef.current = null;
         }
       }
-      const cur = p.live.current;
       if (cur.locked || cur.audioMenuOpen || cur.helpOpen || cur.moreMenuOpen || cur.bookmarksOpen) return;
       const win = Dimensions.get('window');
       const winW = win.width || 400;
@@ -146,6 +191,12 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
       if (p.longPressTimerRef.current) {
         clearTimeout(p.longPressTimerRef.current);
         p.longPressTimerRef.current = null;
+      }
+      if (pinchStartDist > 0) {
+        pinchStartDist = 0;
+        pinchTriggered = false;
+        p.gestureRef.current.mode = 'none';
+        return;
       }
       const cur = p.live.current;
       const mode = p.gestureRef.current.mode;
@@ -189,6 +240,8 @@ export function buildPlayerPanResponder(p: BuildPanResponderParams) {
       }
     },
     onPanResponderTerminate: () => {
+      pinchStartDist = 0;
+      pinchTriggered = false;
       if (p.longPressTimerRef.current) {
         clearTimeout(p.longPressTimerRef.current);
         p.longPressTimerRef.current = null;

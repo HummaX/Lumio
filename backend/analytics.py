@@ -317,6 +317,21 @@ class PlaybackAnalyticsStore:
                 logger.debug("Could not purge admin playback telemetry from MongoDB: %s", exc)
         return removed
 
+    async def clear_events_persistent(self, repo: Any) -> int:
+        """Delete all recorded playback telemetry events from memory and MongoDB."""
+        with self._lock:
+            mem_count = len(self._events)
+            self._events.clear()
+        db_count = 0
+        col = getattr(repo, "playback_events_col", None) if repo is not None else None
+        if col is not None:
+            try:
+                res = await col.delete_many({})
+                db_count = int(getattr(res, "deleted_count", 0) or 0)
+            except Exception as exc:
+                logger.debug("Could not clear playback telemetry from MongoDB: %s", exc)
+        return max(db_count, mem_count)
+
     def clear(self) -> None:
         with self._lock:
             self._events.clear()

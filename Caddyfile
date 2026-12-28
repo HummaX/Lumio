@@ -17,15 +17,6 @@
 		-Server
 	}
 
-	# WebSockets: live transfer telemetry with zero buffering and no compression
-	@ws path /ws/transfers
-	handle @ws {
-		reverse_proxy backend:8000 {
-			import proxy_headers
-			flush_interval -1
-		}
-	}
-
 	# Server-Sent Events: live transfer updates with zero response buffering
 	@sse path /api/media/transfers/stream
 	handle @sse {

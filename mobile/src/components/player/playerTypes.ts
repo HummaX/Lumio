@@ -10,6 +10,14 @@ export interface CinemaVideoPlayerProps {
 
 export const SPEED_OPTIONS = [0.75, 1.0, 1.25, 1.5, 2.0];
 
+export type CaptionSizePreset = 'compact' | 'normal' | 'large';
+export const CAPTION_SIZE_STORAGE_KEY = 'lumio_caption_size_v1';
+export const CAPTION_SIZE_OPTIONS: Array<{ key: CaptionSizePreset; label: string; scale: number }> = [
+  { key: 'compact', label: 'Compact', scale: 0.84 },
+  { key: 'normal', label: 'Normal', scale: 1.0 },
+  { key: 'large', label: 'Large', scale: 1.28 },
+];
+
 export type ServerFetchState = {
   active: boolean;
   phase: 'starting' | 'downloading' | 'error';

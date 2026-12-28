@@ -1433,6 +1433,51 @@ export const api = {
     return await request<StorageBreakdown>('/api/health/storage-breakdown');
   },
 
+  async getStoragePolicy(): Promise<{
+    enabled: boolean;
+    threshold_pct: number;
+    target_pct: number;
+    used_pct: number;
+    free_bytes: number;
+    total_bytes: number;
+    eligible_count: number;
+    eligible_bytes: number;
+    last_evicted_at?: string;
+    last_evicted_count?: number;
+    last_freed_bytes?: number;
+  }> {
+    return await request('/api/health/storage-policy');
+  },
+
+  async updateStoragePolicy(payload: { enabled?: boolean; threshold_pct?: number }): Promise<{
+    enabled: boolean;
+    threshold_pct: number;
+    target_pct: number;
+    used_pct: number;
+    free_bytes: number;
+    total_bytes: number;
+    eligible_count: number;
+    eligible_bytes: number;
+    last_evicted_at?: string;
+    last_evicted_count?: number;
+    last_freed_bytes?: number;
+  }> {
+    return await request('/api/health/storage-policy', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async runStorageEvictNow(): Promise<{
+    triggered: boolean;
+    evicted_count: number;
+    freed_bytes: number;
+    used_pct_before: number;
+    used_pct_after: number;
+  }> {
+    return await request('/api/health/storage-evict', { method: 'POST' });
+  },
+
   async clearCloudCache(): Promise<{ cleared_count: number; freed_bytes: number }> {
     return await request('/api/media/clear-cache', { method: 'POST' });
   },
@@ -1515,6 +1560,10 @@ export const api = {
 
   async getAdminAnalytics(days = 7): Promise<PlaybackAnalyticsData> {
     return await request<PlaybackAnalyticsData>(`/api/media/admin/analytics?days=${encodeURIComponent(String(days))}`);
+  },
+
+  async resetAdminAnalytics(): Promise<{ cleared: boolean; deleted_count: number }> {
+    return await request('/api/media/admin/analytics', { method: 'DELETE' });
   },
 
   async prewarmVideo(videoId: string): Promise<void> {

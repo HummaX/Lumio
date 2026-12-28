@@ -55,8 +55,10 @@ async def upload_local_media(
         content_len = max(0, int(request.headers.get("content-length") or 0))
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid Content-Length header.") from exc
-    _dep("_ensure_ssd_reserve_available", _ensure_ssd_reserve_available)(app_settings, incoming_bytes=content_len)
     repo = getattr(request.app.state, "repository", None) or get_repository()
+    from .helpers import _maybe_auto_evict_before_write
+    await _maybe_auto_evict_before_write(repo, app_settings, incoming_bytes=content_len)
+    _dep("_ensure_ssd_reserve_available", _ensure_ssd_reserve_available)(app_settings, incoming_bytes=content_len)
     transfers = _get_transfers(request)
 
     raw_name = Path(file.filename or "uploaded_video.mp4").name

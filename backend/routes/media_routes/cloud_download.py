@@ -78,6 +78,8 @@ async def download_cloud_media_to_local(
     if existing_transfer and existing_transfer.get("status") in ("DOWNLOADING", "PROCESSING"):
         return {"status": "already_downloading", "video_id": clean_id}
 
+    from .helpers import _maybe_auto_evict_before_write
+    await _maybe_auto_evict_before_write(repo, app_settings, incoming_bytes=int(video.get("file_size_bytes") or 0))
     _dep("_ensure_ssd_reserve_available", _ensure_ssd_reserve_available)(
         app_settings, incoming_bytes=int(video.get("file_size_bytes") or 0)
     )

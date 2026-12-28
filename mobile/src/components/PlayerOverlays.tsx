@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { AudioTrack, SubtitleTrack, SubtitleTrackInfo } from '../types';
+import { CAPTION_SIZE_OPTIONS, CaptionSizePreset } from './player/playerTypes';
 
 export const ASPECT_OPTIONS: Array<{ key: VideoContentFit; label: string }> = [
   { key: 'contain', label: 'Fit' },
@@ -138,6 +139,7 @@ export const ControlsHelpOverlay: React.FC<{ onClose: () => void }> = ({ onClose
 
       <View style={styles.helpList}>
         <Text style={styles.helpItem}>• Double-tap left or right side to skip -10s / +10s</Text>
+        <Text style={styles.helpItem}>• Pinch with two fingers to zoom Fit ↔ Fill</Text>
         <Text style={styles.helpItem}>• Swipe left side up or down for Brightness</Text>
         <Text style={styles.helpItem}>• Swipe right side up or down for Volume</Text>
         <Text style={styles.helpItem}>• Drag across the screen to jump forward/back</Text>
@@ -154,6 +156,8 @@ interface AudioSubtitlesOverlayProps {
   selectedAudioTrack: number;
   selectedSubtitleTrack: number | null;
   selectedAiSubtitleId?: string | null;
+  captionSize?: CaptionSizePreset;
+  onSelectCaptionSize?: (size: CaptionSizePreset) => void;
   onSelectAudioTrack: (idx: number) => void;
   onSelectSubtitleTrack: (idx: number | null) => void;
   onSelectAiSubtitleTrack?: (track: SubtitleTrackInfo | null) => void;
@@ -167,6 +171,8 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
   selectedAudioTrack,
   selectedSubtitleTrack,
   selectedAiSubtitleId = null,
+  captionSize = 'normal',
+  onSelectCaptionSize,
   onSelectAudioTrack,
   onSelectSubtitleTrack,
   onSelectAiSubtitleTrack,
@@ -289,6 +295,32 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
             })
           )}
         </View>
+
+        {onSelectCaptionSize && (
+          <View style={styles.qualityList}>
+            <Text style={styles.sectionHeading}>CAPTION SIZE</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {CAPTION_SIZE_OPTIONS.map((opt) => {
+                const active = captionSize === opt.key;
+                return (
+                  <TouchableOpacity
+                    key={opt.key}
+                    onPress={() => onSelectCaptionSize(opt.key)}
+                    style={[
+                      styles.qualityRow,
+                      { flex: 1, justifyContent: 'center', paddingVertical: 9 },
+                      active && styles.qualityRowActive,
+                    ]}
+                  >
+                    <Text style={[styles.qualityLabel, active && styles.qualityLabelActive]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        )}
       </ScrollView>
     </View>
   </View>

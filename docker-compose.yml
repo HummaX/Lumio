@@ -33,28 +33,6 @@ services:
       timeout: 5s
       retries: 5
 
-  mongo-express:
-    image: mongo-express:latest
-    container_name: media_mongo_express
-    profiles: ["optional"]
-    restart: unless-stopped
-    ports:
-      # Bound to MONGO_EXPRESS_BIND (defaults to 127.0.0.1 for SSH tunnel security; switch to 0.0.0.0 for public access)
-      - "${MONGO_EXPRESS_BIND:-127.0.0.1}:8081:8081"
-    environment:
-      ME_CONFIG_MONGODB_ADMINUSERNAME: ${MONGO_INITDB_ROOT_USERNAME:?Configure the existing database username}
-      ME_CONFIG_MONGODB_ADMINPASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:?Configure the existing database password}
-      ME_CONFIG_MONGODB_SERVER: mongodb
-      ME_CONFIG_MONGODB_PORT: 27017
-      ME_CONFIG_BASICAUTH_USERNAME: ${MONGO_EXPRESS_USER:-admin}
-      ME_CONFIG_BASICAUTH_PASSWORD: ${MONGO_EXPRESS_PASS:?Configure Mongo Express password}
-      ME_CONFIG_MONGODB_ENABLE_ADMIN: "true"
-    depends_on:
-      mongodb:
-        condition: service_healthy
-    networks:
-      - media_net
-
   redis:
     image: redis:7-alpine
     container_name: media_redis
@@ -268,74 +246,6 @@ services:
       - ./qbittorrent:/config
       - ${STORAGE_DIR:-/mnt/storage}/videos:/downloads
 
-  stremio:
-    image: stremio/server:latest
-    container_name: media_stremio
-    profiles: ["optional"]
-    restart: unless-stopped
-    logging: *default_logging
-    network_mode: "service:gluetun"
-    depends_on:
-      - gluetun
-    environment:
-      - NO_CORS=1
-      - CASTING_DISABLED=1
-    volumes:
-      - ./stremio-cache:/root/.stremio-server
-
-  media-worker:
-    build: *backend_build
-    container_name: media_worker
-    profiles: ["legacy"]
-    restart: unless-stopped
-    logging: *default_logging
-    init: true
-    cpus: ${WORKER_CPUS:-2}
-    mem_limit: ${WORKER_MEM_LIMIT:-2g}
-    security_opt:
-      - no-new-privileges:true
-    working_dir: /app/backend
-    command: ["python", "-m", "media_worker"]
-    environment: *backend_environment
-    volumes:
-      - ${STORAGE_DIR:-/mnt/storage}:${STORAGE_DIR:-/mnt/storage}
-      - ./backend:/app/backend:ro
-    depends_on:
-      mongodb:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import os; assert os.path.isdir('/app/backend')"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-    networks:
-      - media_net
-
-  jdownloader:
-    image: jlesage/jdownloader-2:latest
-    container_name: media_jdownloader
-    profiles: ["optional"]
-    restart: unless-stopped
-    logging: *default_logging
-    shm_size: 4g
-    ports:
-      # Bound to JDOWNLOADER_BIND (defaults to 127.0.0.1 for SSH tunnel security; switch to 0.0.0.0 for direct browser access)
-      - "${JDOWNLOADER_BIND:-127.0.0.1}:5800:5800"
-    environment:
-      - USER_ID=10001
-      - GROUP_ID=10001
-      - VNC_PASSWORD=${JDOWNLOADER_PASSWORD:?Configure JDownloader password}
-      - JVM_OPTIONS=-Xms1024m -Xmx4096m
-    volumes:
-      # Persistent configuration & JDownloader settings on 1TB block storage
-      - ${STORAGE_DIR:-/mnt/storage}/jdownloader:/config
-      # Dedicated Folder Watch volume for auto-crawling jobs
-      - ${STORAGE_DIR:-/mnt/storage}/jdownloader/folderwatch:/watchfolder
-      # Downloads land directly in the video directory
-      - ${STORAGE_DIR:-/mnt/storage}/videos:/output
-    networks:
-      - media_net
-
   go-streamer:
     build:
       context: ./go-streamer
@@ -367,28 +277,9 @@ services:
     networks:
       - media_net
 
-  nginx:
-    image: nginx:alpine
-    container_name: media_nginx
-    restart: unless-stopped
-    logging: *default_logging
-    mem_limit: 256m
-    security_opt:
-      - no-new-privileges:true
-    ports:
-      - "80:80"
-    volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-    depends_on:
-      - backend
-      - go-streamer
-    networks:
-      - media_net
-
   caddy:
     image: caddy:2-alpine
     container_name: media_caddy
-    profiles: ["caddy"]
     restart: unless-stopped
     logging: *default_logging
     mem_limit: 256m

@@ -119,6 +119,28 @@ def _ensure_ssd_reserve_available(app_settings: Any, incoming_bytes: int = 0) ->
         )
 
 
+async def _maybe_auto_evict_before_write(repo: Any, app_settings: Any, incoming_bytes: int = 0) -> None:
+    """If the optional 85% auto-evict guard is enabled and disk exceeds threshold, reclaim Drive-backed space."""
+    try:
+        try:
+            from backend.routes.health_storage import evict_oldest_drive_backed_local_files
+        except ImportError:
+            from routes.health_storage import evict_oldest_drive_backed_local_files  # type: ignore
+        result = await evict_oldest_drive_backed_local_files(
+            repo, app_settings, force=False, incoming_bytes=incoming_bytes
+        )
+        if result.get("evicted_count", 0) > 0:
+            logger.info(
+                "Auto-evict disk guard reclaimed %d Drive-backed video(s) (%d bytes freed; disk %.1f%% -> %.1f%%)",
+                result["evicted_count"],
+                result["freed_bytes"],
+                result.get("used_pct_before", 0.0),
+                result.get("used_pct_after", 0.0),
+            )
+    except Exception as exc:
+        logger.debug("Auto-evict pre-write check skipped: %s", exc)
+
+
 async def _get_cloud_provider(
     request: Request,
     username: Optional[str] = None,

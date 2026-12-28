@@ -1,8 +1,20 @@
-import React, { useState } from 'react';
-import { Database, FolderSearch, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { CloudOff, Database, FolderSearch, Loader2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { StorageBreakdown } from '../../types';
 import { formatBytes } from '../../utils/format';
+
+interface StoragePolicyState {
+  enabled: boolean;
+  threshold_pct: number;
+  target_pct: number;
+  used_pct: number;
+  eligible_count: number;
+  eligible_bytes: number;
+  last_evicted_at?: string;
+  last_evicted_count?: number;
+  last_freed_bytes?: number;
+}
 
 interface AdminStorageCardProps {
   storage: StorageBreakdown | null;
@@ -20,6 +32,21 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
   onRequestConfirm,
 }) => {
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [policy, setPolicy] = useState<StoragePolicyState | null>(null);
+
+  const loadPolicy = useCallback(async () => {
+    try {
+      const res = await api.getStoragePolicy();
+      setPolicy(res);
+    } catch {
+      // keep silent if endpoint unavailable during hot-reload
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPolicy();
+  }, [loadPolicy, storage?.video_count, storage?.videos_bytes]);
+
   const runBusy = async (key: string, fn: () => Promise<void>) => {
     if (busyAction) return;
     setBusyAction(key);
@@ -77,6 +104,114 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
           <div className="p-3 rounded-xl bg-amber-500/[0.07] border border-amber-400/25">
             <p className="text-[10px] uppercase text-amber-300 font-bold">⚡ Database</p>
             <p className="font-bold text-zinc-200 mt-0.5">{formatBytes(storage?.db_bytes)}</p>
+          </div>
+        </div>
+
+        {/* Optional 85% Auto-Evict Disk Guard (Drive-backed non-Vault copies only) */}
+        <div className="p-3 rounded-xl bg-[#0d0f12] border border-white/[0.08] space-y-2.5">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShieldCheck
+                className={`w-4 h-4 shrink-0 ${policy?.enabled ? 'text-emerald-400' : 'text-zinc-500'}`}
+              />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-semibold text-white">
+                    {policy?.threshold_pct ?? 85}% Auto-Evict Guard
+                  </span>
+                  {typeof policy?.used_pct === 'number' && (
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold ${
+                        policy.used_pct >= (policy.threshold_pct ?? 85)
+                          ? 'bg-rose-500/20 text-rose-300 border border-rose-400/35'
+                          : 'bg-white/[0.06] text-zinc-300'
+                      }`}
+                    >
+                      {policy.used_pct.toFixed(0)}% used
+                    </span>
+                  )}
+                </div>
+                <p className="text-[10.5px] text-zinc-400 leading-snug mt-0.5">
+                  Auto-converts oldest non-Vault Google Drive copies to Cloud-Only when disk &gt;{' '}
+                  {policy?.threshold_pct ?? 85}%. Vault &amp; unbacked files stay untouched.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(policy?.enabled)}
+              disabled={Boolean(busyAction)}
+              onClick={() =>
+                runBusy('toggle_evict', async () => {
+                  try {
+                    const nextEnabled = !policy?.enabled;
+                    const updated = await api.updateStoragePolicy({ enabled: nextEnabled });
+                    setPolicy(updated);
+                    onNotify(
+                      nextEnabled
+                        ? `Auto-evict guard enabled (>${updated.threshold_pct}% disk)`
+                        : 'Auto-evict guard disabled',
+                      'success'
+                    );
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Failed to update disk guard', 'error');
+                  }
+                })
+              }
+              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
+                policy?.enabled
+                  ? 'bg-emerald-500/80 border-emerald-300/60'
+                  : 'bg-white/10 border-white/15'
+              } disabled:opacity-50`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                  policy?.enabled ? 'translate-x-4' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-[10.5px] font-mono">
+            <span className="text-zinc-400 truncate">
+              {policy
+                ? `${policy.eligible_count} Drive-backed local (${formatBytes(policy.eligible_bytes)})`
+                : 'Checking Drive-backed copies...'}
+            </span>
+            <button
+              type="button"
+              disabled={Boolean(busyAction) || !policy || policy.eligible_count <= 0}
+              onClick={() =>
+                runBusy('evict_now', async () => {
+                  const ok = await onRequestConfirm({
+                    title: 'Evict Drive-Backed Local Copies',
+                    message: `Convert ${policy?.eligible_count ?? 0} non-Vault Google Drive-backed video(s) (${formatBytes(policy?.eligible_bytes)}) back to Cloud-Only to free local SSD space? Vault and unbacked files are never touched.`,
+                    confirmLabel: 'Free Space Now',
+                  });
+                  if (!ok) return;
+                  try {
+                    const res = await api.runStorageEvictNow();
+                    onNotify(
+                      res.evicted_count > 0
+                        ? `Converted ${res.evicted_count} title(s) to Cloud-Only (${formatBytes(res.freed_bytes)} freed)`
+                        : 'No eligible Drive-backed local files to evict',
+                      'success'
+                    );
+                    await Promise.all([onRefreshAll(), loadPolicy()]);
+                  } catch (err: unknown) {
+                    onNotify(err instanceof Error ? err.message : 'Eviction failed', 'error');
+                  }
+                })
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition disabled:opacity-40 shrink-0"
+            >
+              {busyAction === 'evict_now' ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <CloudOff className="w-3 h-3" />
+              )}
+              <span>Evict Now</span>
+            </button>
           </div>
         </div>
       </div>

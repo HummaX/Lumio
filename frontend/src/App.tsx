@@ -5,14 +5,19 @@ import {
   ArrowRight,
   ArrowUpDown,
   Captions,
+  Check,
   CheckSquare,
   Clapperboard,
   Clock,
+  Cloud,
   CloudUpload,
   Film,
+  Globe,
   Grid2x2,
+  HardDrive,
   Heart,
   LayoutGrid,
+  Loader2,
   Lock,
   Play,
   RefreshCw,
@@ -42,7 +47,7 @@ import {
   VaultTransfersButton,
   useTransfersActions,
 } from './contexts/TransfersContext';
-import { formatDisplayTitle, isCloudVideo } from './utils/format';
+import { formatBytes, formatDisplayTitle, isCloudVideo } from './utils/format';
 import { AuthGate } from './components/AuthGate';
 import { HomeSpotlightHero } from './components/HomeSpotlightHero';
 import { Navbar, NavTab } from './components/Navbar';
@@ -240,6 +245,7 @@ const AppContent: React.FC<AppContentProps> = ({
   const [inspectedSeriesKey, setInspectedSeriesKey] = useState<string | null>(null);
   const [devicesModalOpen, setDevicesModalOpen] = useState(false);
   const [vaultViewMode, setVaultViewMode] = useState<VaultViewMode>('grid');
+  const [vaultFilter, setVaultFilter] = useState<'all' | 'subtitled' | 'drive' | 'favorites'>('all');
   const [dedupingVault, setDedupingVault] = useState(false);
   const [vaultSubtitleVideo, setVaultSubtitleVideo] = useState<VideoItem | null>(null);
   const [vaultSelectMode, setVaultSelectMode] = useState(false);
@@ -558,6 +564,7 @@ const AppContent: React.FC<AppContentProps> = ({
       setVaultSearch('');
       setDebouncedVaultSearch('');
       setVaultSubtitleVideo(null);
+      setVaultFilter('all');
       setVaultSelectMode(false);
       setVaultSelectedIds(new Set());
       setActivePlaylistId(null);
@@ -812,9 +819,32 @@ const AppContent: React.FC<AppContentProps> = ({
     };
   }, [user, canUploads, isAdminRoute, isVaultRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, uploadFiles, currentFolder]);
 
+  // Vault live summary metrics (computed before vaultFilter so counts stay accurate)
+  const vaultStats = useMemo(() => {
+    if (!isVaultRoute) {
+      return { total: 0, totalBytes: 0, subtitled: 0, onDrive: 0, favorites: 0 };
+    }
+    let totalBytes = 0;
+    let subtitled = 0;
+    let onDrive = 0;
+    let favorites = 0;
+    for (const v of allVideos) {
+      totalBytes += Number(v.file_size_bytes || 0);
+      if (v.has_subtitles) subtitled += 1;
+      if (v.source === 'GDRIVE') onDrive += 1;
+      if (v.is_favorite) favorites += 1;
+    }
+    return { total: allVideos.length, totalBytes, subtitled, onDrive, favorites };
+  }, [allVideos, isVaultRoute]);
+
   // Client-Side Filtering + Sorting
   const filteredVideos = useMemo(() => {
     let list = [...allVideos];
+    if (isVaultRoute) {
+      if (vaultFilter === 'subtitled') list = list.filter((v) => Boolean(v.has_subtitles));
+      else if (vaultFilter === 'drive') list = list.filter((v) => v.source === 'GDRIVE');
+      else if (vaultFilter === 'favorites') list = list.filter((v) => Boolean(v.is_favorite));
+    }
     if (!isVaultRoute && statusFilter === 'favorites') list = list.filter((v) => v.is_favorite);
 
     if (!isVaultRoute && activePlaylistId) {
@@ -846,7 +876,7 @@ const AppContent: React.FC<AppContentProps> = ({
       list.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
     }
     return list;
-  }, [allVideos, isVaultRoute, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
+  }, [allVideos, isVaultRoute, vaultFilter, statusFilter, activePlaylistId, playlists, currentFolder, sortBy]);
 
   const smartShelves = useMemo(() => buildSmartShelves(allMainVideos), [allMainVideos]);
   const featuredSpotlightVideo = useMemo(() => {
@@ -1148,16 +1178,25 @@ const AppContent: React.FC<AppContentProps> = ({
     }
     return (
       <div className="min-h-screen flex flex-col">
-        <header className="sticky top-0 z-30 dc-topbar border-b border-violet-400/15">
+        <header className="sticky top-0 z-30 dc-topbar border-b border-violet-400/20">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3">
-            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-violet-400/15 border border-violet-400/35 flex items-center justify-center shrink-0">
-                <Lock className="w-4 h-4 text-violet-300" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="relative w-10 h-10 rounded-xl bg-gradient-to-br from-violet-500/25 via-indigo-500/20 to-fuchsia-500/20 border border-violet-400/40 shadow-[0_0_24px_-6px_rgba(139,92,246,0.55)] flex items-center justify-center shrink-0">
+                <Lock className="w-4 h-4 text-violet-200" />
               </div>
               <div className="min-w-0">
-                <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">Velvet Vault</h1>
-                <p className="text-[11px] font-mono text-zinc-400">
-                  {filteredVideos.length} private {filteredVideos.length === 1 ? 'clip' : 'clips'}
+                <div className="flex items-center gap-2">
+                  <h1 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-white truncate">
+                    Velvet Vault
+                  </h1>
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-violet-500/15 border border-violet-400/35 text-violet-200">
+                    Private
+                  </span>
+                </div>
+                <p className="text-[11px] font-mono text-zinc-400 truncate">
+                  {filteredVideos.length === vaultStats.total
+                    ? `${vaultStats.total} ${vaultStats.total === 1 ? 'clip' : 'clips'} · ${formatBytes(vaultStats.totalBytes)}`
+                    : `Showing ${filteredVideos.length} of ${vaultStats.total} clips`}
                 </p>
               </div>
             </div>
@@ -1170,7 +1209,7 @@ const AppContent: React.FC<AppContentProps> = ({
                   loadLibrary();
                   refreshTransfers();
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-zinc-200 transition"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-zinc-200 transition"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Refresh</span>
@@ -1179,7 +1218,7 @@ const AppContent: React.FC<AppContentProps> = ({
               <button
                 type="button"
                 onClick={() => navigateTo('/')}
-                className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition"
+                className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Exit Vault</span>
@@ -1190,139 +1229,227 @@ const AppContent: React.FC<AppContentProps> = ({
         </header>
 
         <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5 sm:py-6 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[200px] max-w-md">
-              <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={vaultSearch}
-                onChange={(e) => setVaultSearch(e.target.value)}
-                placeholder="Search private vault..."
-                className="dc-surface w-full pl-10 pr-9 py-2 rounded-xl bg-white/5 border border-white/10 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-violet-400/50"
-              />
-              {vaultSearch && (
-                <button
-                  type="button"
-                  aria-label="Clear vault search"
-                  onClick={() => {
-                    setVaultSearch('');
-                    setDebouncedVaultSearch('');
-                  }}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-neutral-400 hover:text-white"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+          {/* Obsidian Prism Vault Command Center */}
+          <section className="dc-vault-command rounded-2xl p-4 sm:p-5 space-y-4">
+            {/* Live Vault Stats Strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="dc-vault-stat rounded-xl px-3 py-2.5 flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-violet-500/18 border border-violet-400/30 flex items-center justify-center shrink-0">
+                  <Film className="w-4 h-4 text-violet-300" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Clips</p>
+                  <p className="font-mono text-sm font-bold text-white leading-tight">{vaultStats.total}</p>
+                </div>
+              </div>
+              <div className="dc-vault-stat rounded-xl px-3 py-2.5 flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-sky-500/18 border border-sky-400/30 flex items-center justify-center shrink-0">
+                  <HardDrive className="w-4 h-4 text-sky-300" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Storage</p>
+                  <p className="font-mono text-sm font-bold text-white leading-tight truncate">
+                    {formatBytes(vaultStats.totalBytes)}
+                  </p>
+                </div>
+              </div>
+              <div className="dc-vault-stat rounded-xl px-3 py-2.5 flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-fuchsia-500/18 border border-fuchsia-400/30 flex items-center justify-center shrink-0">
+                  <Captions className="w-4 h-4 text-fuchsia-300" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Subtitled</p>
+                  <p className="font-mono text-sm font-bold text-white leading-tight">
+                    {vaultStats.subtitled}
+                    <span className="text-[10px] font-normal text-zinc-400"> / {vaultStats.total}</span>
+                  </p>
+                </div>
+              </div>
+              <div className="dc-vault-stat rounded-xl px-3 py-2.5 flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-emerald-500/18 border border-emerald-400/30 flex items-center justify-center shrink-0">
+                  <Cloud className="w-4 h-4 text-emerald-300" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">Drive Backup</p>
+                  <p className="font-mono text-sm font-bold text-white leading-tight">{vaultStats.onDrive}</p>
+                </div>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-xl bg-white/5 border border-white/10 p-1 gap-1">
-                <button
-                  type="button"
-                  onClick={() => setVaultViewMode('grid')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    vaultViewMode === 'grid'
-                      ? 'bg-violet-500/30 text-white'
-                      : 'text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>Grid</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVaultViewMode('reels')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    vaultViewMode === 'reels'
-                      ? 'bg-violet-500/30 text-white'
-                      : 'text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  <Film className="w-3.5 h-3.5" />
-                  <span>Reels</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVaultViewMode('wall')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    vaultViewMode === 'wall'
-                      ? 'bg-violet-500/30 text-white'
-                      : 'text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  <Grid2x2 className="w-3.5 h-3.5" />
-                  <span>2×2 Wall</span>
-                </button>
+            {/* Search, View Switcher, Sort & Bulk Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="relative flex-1 min-w-[200px] max-w-md">
+                <Search className="w-4 h-4 text-violet-300/75 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={vaultSearch}
+                  onChange={(e) => setVaultSearch(e.target.value)}
+                  placeholder="Search private vault..."
+                  className="dc-surface w-full pl-10 pr-9 py-2 rounded-xl bg-white/[0.05] border border-white/10 text-sm text-neutral-100 placeholder:text-neutral-500 focus:outline-none focus:border-violet-400/60 transition"
+                />
+                {vaultSearch && (
+                  <button
+                    type="button"
+                    aria-label="Clear vault search"
+                    onClick={() => {
+                      setVaultSearch('');
+                      setDebouncedVaultSearch('');
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-neutral-400 hover:text-white hover:bg-white/10 transition"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
 
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-neutral-300">
-                <ArrowUpDown className="w-3.5 h-3.5 text-violet-300 shrink-0" />
-                <select
-                  aria-label="Sort vault videos"
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value as SortType)}
-                  className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer"
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-xl bg-white/[0.04] border border-white/10 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setVaultViewMode('grid')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                      vaultViewMode === 'grid'
+                        ? 'bg-violet-500/30 border border-violet-400/40 text-white shadow-sm'
+                        : 'border border-transparent text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>Grid</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVaultViewMode('reels')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                      vaultViewMode === 'reels'
+                        ? 'bg-violet-500/30 border border-violet-400/40 text-white shadow-sm'
+                        : 'border border-transparent text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5" />
+                    <span>Reels</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVaultViewMode('wall')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                      vaultViewMode === 'wall'
+                        ? 'bg-violet-500/30 border border-violet-400/40 text-white shadow-sm'
+                        : 'border border-transparent text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    <Grid2x2 className="w-3.5 h-3.5" />
+                    <span>2×2 Wall</span>
+                  </button>
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.05] border border-white/10 text-xs text-neutral-300">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                  <select
+                    aria-label="Sort vault videos"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortType)}
+                    className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer"
+                  >
+                    <option value="newest" className="bg-[#121416] text-white">Newest</option>
+                    <option value="oldest" className="bg-[#121416] text-white">Oldest</option>
+                    <option value="title" className="bg-[#121416] text-white">Name A–Z</option>
+                    <option value="title_desc" className="bg-[#121416] text-white">Name Z–A</option>
+                    <option value="largest" className="bg-[#121416] text-white">Largest</option>
+                    <option value="smallest" className="bg-[#121416] text-white">Smallest</option>
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (vaultSelectMode) {
+                      setVaultSelectMode(false);
+                      setVaultSelectedIds(new Set());
+                    } else {
+                      if (vaultViewMode !== 'grid') setVaultViewMode('grid');
+                      setVaultSelectMode(true);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
+                    vaultSelectMode
+                      ? 'bg-violet-500/25 border-violet-400/50 text-violet-100 shadow-[0_0_16px_-6px_rgba(139,92,246,0.6)]'
+                      : 'bg-white/[0.05] hover:bg-white/10 border-white/10 text-neutral-200'
+                  }`}
                 >
-                  <option value="newest" className="bg-[#121416] text-white">Newest</option>
-                  <option value="oldest" className="bg-[#121416] text-white">Oldest</option>
-                  <option value="title" className="bg-[#121416] text-white">Name A–Z</option>
-                  <option value="title_desc" className="bg-[#121416] text-white">Name Z–A</option>
-                  <option value="largest" className="bg-[#121416] text-white">Largest</option>
-                  <option value="smallest" className="bg-[#121416] text-white">Smallest</option>
-                </select>
-              </label>
+                  <CheckSquare className="w-3.5 h-3.5 text-violet-400" />
+                  <span>{vaultSelectMode ? 'Done' : 'Select'}</span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (vaultSelectMode) {
-                    setVaultSelectMode(false);
-                    setVaultSelectedIds(new Set());
-                  } else {
-                    if (vaultViewMode !== 'grid') setVaultViewMode('grid');
-                    setVaultSelectMode(true);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition ${
-                  vaultSelectMode
-                    ? 'bg-violet-500/25 border-violet-400/45 text-violet-100'
-                    : 'bg-white/5 hover:bg-white/10 border-white/10 text-neutral-200'
-                }`}
-              >
-                <CheckSquare className="w-3.5 h-3.5 text-violet-400" />
-                <span>{vaultSelectMode ? 'Done' : 'Select'}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={dedupingVault}
-                onClick={async () => {
-                  setDedupingVault(true);
-                  try {
-                    const res = await api.deduplicateMedia(true);
-                    showToast(
-                      res.removed_count > 0
-                        ? `Removed ${res.removed_count} duplicate ${res.removed_count === 1 ? 'copy' : 'copies'}`
-                        : 'No duplicates found',
-                      res.removed_count > 0 ? 'success' : 'info'
-                    );
-                    if (res.removed_count > 0) loadLibrary();
-                  } catch (err: unknown) {
-                    showToast(err instanceof Error ? err.message : 'Deduplication failed', 'error');
-                  } finally {
-                    setDedupingVault(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition disabled:opacity-50"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                <span>{dedupingVault ? 'Deduplicating...' : 'Dedupe'}</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={dedupingVault}
+                  onClick={async () => {
+                    setDedupingVault(true);
+                    try {
+                      const res = await api.deduplicateMedia(true);
+                      showToast(
+                        res.removed_count > 0
+                          ? `Removed ${res.removed_count} duplicate ${res.removed_count === 1 ? 'copy' : 'copies'}`
+                          : 'No duplicates found',
+                        res.removed_count > 0 ? 'success' : 'info'
+                      );
+                      if (res.removed_count > 0) loadLibrary();
+                    } catch (err: unknown) {
+                      showToast(err instanceof Error ? err.message : 'Deduplication failed', 'error');
+                    } finally {
+                      setDedupingVault(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition disabled:opacity-50"
+                >
+                  {dedupingVault ? (
+                    <Loader2 className="w-3.5 h-3.5 text-violet-400 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                  )}
+                  <span>{dedupingVault ? 'Deduplicating...' : 'Dedupe'}</span>
+                </button>
+              </div>
             </div>
-          </div>
+
+            {/* Quick Filter Pills */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/[0.07]">
+              {(
+                [
+                  { id: 'all', label: 'All Clips', count: vaultStats.total },
+                  { id: 'subtitled', label: 'Subtitled (CC)', count: vaultStats.subtitled },
+                  { id: 'drive', label: 'On Google Drive', count: vaultStats.onDrive },
+                  { id: 'favorites', label: 'Favorites', count: vaultStats.favorites },
+                ] as const
+              ).map((pill) => {
+                const active = vaultFilter === pill.id;
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setVaultFilter(pill.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                      active
+                        ? 'bg-violet-500/25 border-violet-400/50 text-violet-100'
+                        : 'bg-white/[0.03] hover:bg-white/[0.08] border-white/10 text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <span>{pill.label}</span>
+                    <span
+                      className={`font-mono text-[10px] px-1.5 py-0.5 rounded-full ${
+                        active ? 'bg-violet-400/25 text-violet-100' : 'bg-white/[0.07] text-zinc-400'
+                      }`}
+                    >
+                      {pill.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
 
           {vaultSelectMode && filteredVideos.length > 0 && (
-            <div className="dc-surface fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-full bg-[#111318]/92 backdrop-blur-2xl border border-violet-400/35 shadow-[0_20px_50px_rgba(0,0,0,0.65)] flex items-center gap-2 max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
+            <div className="dc-surface fixed bottom-20 sm:bottom-6 left-1/2 -translate-x-1/2 z-40 px-3.5 py-2 rounded-full bg-[#111318]/95 backdrop-blur-2xl border border-violet-400/45 shadow-[0_22px_54px_rgba(0,0,0,0.72),0_0_28px_-10px_rgba(139,92,246,0.5)] flex items-center gap-2 max-w-[calc(100vw-1.5rem)] overflow-x-auto no-scrollbar text-xs">
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
@@ -1333,14 +1460,15 @@ const AppContent: React.FC<AppContentProps> = ({
                       setVaultSelectedIds(new Set(filteredVideos.map((v) => v.video_id)));
                     }
                   }}
-                  className="px-3 py-1.5 rounded-full bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-100 font-semibold transition shrink-0"
+                  className="px-3 py-1.5 rounded-full bg-violet-500/22 hover:bg-violet-500/32 border border-violet-400/45 text-violet-100 font-semibold transition shrink-0"
                 >
                   {vaultSelectedIds.size === filteredVideos.length
                     ? 'Deselect All'
                     : `Select All (${filteredVideos.length})`}
                 </button>
-                <span className="font-mono text-violet-200 font-bold shrink-0">
-                  {vaultSelectedIds.size} selected
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/[0.06] border border-white/10 font-mono text-violet-200 font-bold shrink-0">
+                  <span>{vaultSelectedIds.size}</span>
+                  <span className="text-[10px] font-normal text-zinc-400">selected</span>
                 </span>
               </div>
 
@@ -1385,10 +1513,14 @@ const AppContent: React.FC<AppContentProps> = ({
                     if (failed > 0) parts.push(`${failed} failed`);
                     showToast(parts.join(' · ') || 'Nothing queued', queued > 0 ? 'success' : 'info');
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-100 font-semibold transition disabled:opacity-45"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-violet-500/22 hover:bg-violet-500/32 border border-violet-400/45 text-violet-100 font-semibold transition disabled:opacity-45"
                 >
-                  <Captions className="w-3.5 h-3.5 text-violet-300" />
-                  <span>{vaultBulkBusy === 'subtitles' ? 'Queueing...' : 'Generate Subtitles'}</span>
+                  {vaultBulkBusy === 'subtitles' ? (
+                    <Loader2 className="w-3.5 h-3.5 text-violet-300 animate-spin" />
+                  ) : (
+                    <Captions className="w-3.5 h-3.5 text-violet-300" />
+                  )}
+                  <span>{vaultBulkBusy === 'subtitles' ? 'Queueing...' : 'Subtitles'}</span>
                 </button>
 
                 {canDrive && (
@@ -1422,10 +1554,14 @@ const AppContent: React.FC<AppContentProps> = ({
                         showToast('Could not start Google Drive upload', 'error');
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-sky-100 font-semibold transition disabled:opacity-45"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-sky-100 font-semibold transition disabled:opacity-45"
                   >
-                    <CloudUpload className="w-3.5 h-3.5 text-sky-300" />
-                    <span>{vaultBulkBusy === 'drive' ? 'Uploading...' : 'Move to Drive'}</span>
+                    {vaultBulkBusy === 'drive' ? (
+                      <Loader2 className="w-3.5 h-3.5 text-sky-300 animate-spin" />
+                    ) : (
+                      <CloudUpload className="w-3.5 h-3.5 text-sky-300" />
+                    )}
+                    <span>{vaultBulkBusy === 'drive' ? 'Uploading...' : 'To Drive'}</span>
                   </button>
                 )}
 
@@ -1449,8 +1585,9 @@ const AppContent: React.FC<AppContentProps> = ({
                     await loadLibrary();
                     showToast(`Allowed ${moved} video(s) on Main Web`, 'success');
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 font-semibold transition disabled:opacity-45"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 font-semibold transition disabled:opacity-45"
                 >
+                  <Globe className="w-3.5 h-3.5 text-emerald-300" />
                   <span>Main Web</span>
                 </button>
 
@@ -1479,7 +1616,7 @@ const AppContent: React.FC<AppContentProps> = ({
                       setVaultBulkBusy(null);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 font-semibold transition disabled:opacity-45"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-rose-200 font-semibold transition disabled:opacity-45"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   <span>Delete</span>
@@ -1498,39 +1635,53 @@ const AppContent: React.FC<AppContentProps> = ({
               ))}
             </div>
           ) : mediaError && filteredVideos.length === 0 ? (
-            <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-8 text-center space-y-3">
-              <p className="text-sm font-semibold text-white">Failed to load Private Vault</p>
+            <div className="rounded-2xl border border-rose-500/25 bg-rose-500/5 p-10 text-center space-y-3">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-500/15 border border-rose-400/35 flex items-center justify-center">
+                <Lock className="w-5 h-5 text-rose-300" />
+              </div>
+              <p className="text-sm font-bold text-white">Failed to load Private Vault</p>
+              <p className="text-xs text-zinc-400">Check your server connection and try again.</p>
               <button
                 type="button"
                 onClick={() => refetchMedia()}
-                className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+                className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-bold"
               >
-                Retry
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
               </button>
             </div>
           ) : filteredVideos.length === 0 ? (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center space-y-2.5">
-              {debouncedVaultSearch ? (
+            <div className="dc-vault-command rounded-2xl p-12 text-center space-y-3">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-violet-500/15 border border-violet-400/35 shadow-[0_0_24px_-6px_rgba(139,92,246,0.5)] flex items-center justify-center">
+                <Lock className="w-6 h-6 text-violet-300" />
+              </div>
+              {debouncedVaultSearch || vaultFilter !== 'all' ? (
                 <>
-                  <p className="text-sm font-semibold text-neutral-200">
-                    No private videos match &ldquo;{debouncedVaultSearch}&rdquo;
+                  <p className="font-display text-base font-bold text-white">
+                    {debouncedVaultSearch
+                      ? `No private clips match “${debouncedVaultSearch}”`
+                      : 'No clips match this filter'}
+                  </p>
+                  <p className="text-xs text-neutral-400">
+                    Clear your search or switch back to All Clips to view your full vault.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       setVaultSearch('');
                       setDebouncedVaultSearch('');
+                      setVaultFilter('all');
                     }}
-                    className="btn-accent px-4 py-2 rounded-xl text-xs font-semibold"
+                    className="btn-accent px-4 py-2 rounded-full text-xs font-bold"
                   >
-                    Clear Search
+                    Reset Filters
                   </button>
                 </>
               ) : (
                 <>
-                  <p className="text-sm font-semibold text-neutral-200">No private videos saved yet</p>
-                  <p className="text-xs text-neutral-400">
-                    Videos saved to Cloud from the mobile browser appear here and stay hidden from the main library.
+                  <p className="font-display text-base font-bold text-white">Your Velvet Vault is empty</p>
+                  <p className="text-xs text-neutral-400 max-w-md mx-auto">
+                    Videos saved privately from the mobile browser or moved from your library appear here and stay completely hidden from the main screen.
                   </p>
                 </>
               )}
@@ -1557,7 +1708,14 @@ const AppContent: React.FC<AppContentProps> = ({
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               {filteredVideos.map((v, idx) => (
-                <div key={v.video_id} className="space-y-1.5">
+                <div
+                  key={v.video_id}
+                  className={`dc-vault-card-frame rounded-2xl p-1.5 flex flex-col gap-1.5 transition-all duration-200 ${
+                    vaultSelectedIds.has(v.video_id)
+                      ? 'ring-2 ring-violet-400/80 border-violet-400/60'
+                      : ''
+                  }`}
+                >
                   <MediaCard
                     video={v}
                     isAdmin={isAdmin}
@@ -1580,40 +1738,54 @@ const AppContent: React.FC<AppContentProps> = ({
                     onUploadToDrive={handleUploadToDrive}
                     onDelete={handleDeleteVideo}
                   />
-                  <div className="flex items-center gap-1.5">
-                    {canDrive && v.source !== 'GDRIVE' && (
+                  <div className="flex items-center gap-1 pt-0.5">
+                    {canDrive && v.source !== 'GDRIVE' ? (
                       <button
                         type="button"
                         onClick={() => handleUploadToDrive(v.video_id, formatDisplayTitle(v.title))}
-                        title="Upload to Google Drive"
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-[11px] font-semibold text-sky-200 transition"
+                        title="Back up to Google Drive"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-sky-500/12 hover:bg-sky-500/24 border border-sky-400/25 text-[11px] font-semibold text-sky-200 transition"
                       >
                         <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">Drive</span>
                       </button>
-                    )}
+                    ) : v.source === 'GDRIVE' ? (
+                      <span
+                        title="Backed up on Google Drive"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-emerald-500/10 border border-emerald-400/25 text-[11px] font-semibold text-emerald-300"
+                      >
+                        <Check className="w-3 h-3 shrink-0" />
+                        <span className="truncate">Synced</span>
+                      </span>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => setVaultSubtitleVideo(v)}
-                      title="Generate Subtitles"
+                      title={v.has_subtitles ? 'Manage / Regenerate Subtitles' : 'Generate AI Subtitles'}
                       aria-label="Generate Subtitles"
-                      className="p-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-violet-300 transition shrink-0"
+                      className={`p-1.5 rounded-xl border transition shrink-0 ${
+                        v.has_subtitles
+                          ? 'bg-violet-500/25 hover:bg-violet-500/35 border-violet-400/50 text-violet-200'
+                          : 'bg-white/[0.04] hover:bg-violet-500/20 border-white/10 hover:border-violet-400/40 text-zinc-300 hover:text-violet-200'
+                      }`}
                     >
                       <Captions className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"
                       onClick={() => handleToggleVaultVisibility(v.video_id, false)}
-                      title="Allow on Main Web"
-                      className="flex-1 py-1.5 px-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-[11px] font-semibold text-emerald-300 transition truncate"
+                      title="Move to Main Library"
+                      className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/22 border border-emerald-400/25 text-[11px] font-semibold text-emerald-300 transition truncate"
                     >
-                      Main Web
+                      <Globe className="w-3 h-3 shrink-0" />
+                      <span className="truncate">Main</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => handleDeleteVideo(v.video_id, formatDisplayTitle(v.title))}
                       title="Delete from Vault"
-                      className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-300 transition shrink-0"
+                      aria-label="Delete from Vault"
+                      className="p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 border border-rose-400/25 text-rose-300 transition shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

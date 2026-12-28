@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Film,
+  Grid2x2,
   Loader2,
   Maximize2,
   Play,
@@ -118,8 +120,12 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
 
   if (!current) {
     return (
-      <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center text-sm text-neutral-400">
-        No playable vault items for Reels view yet.
+      <div className="dc-vault-command rounded-2xl p-12 text-center space-y-3">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-violet-500/15 border border-violet-400/35 flex items-center justify-center">
+          <Film className="w-5 h-5 text-violet-300" />
+        </div>
+        <p className="font-display text-sm font-bold text-white">No playable vault clips for Reels yet</p>
+        <p className="text-xs text-neutral-400">Ready clips in your vault will automatically stream here.</p>
       </div>
     );
   }
@@ -127,31 +133,44 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
   const title = formatDisplayTitle(current.title);
 
   return (
-    <div className="max-w-xl mx-auto space-y-3">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="text-neutral-400 font-medium">
-          Clip {safeIdx + 1} of {playable.length}
-        </span>
+    <div className="max-w-xl mx-auto space-y-3.5">
+      <div className="dc-vault-stat rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-violet-500/20 border border-violet-400/35 font-mono text-[11px] font-bold text-violet-200">
+            <span>{safeIdx + 1}</span>
+            <span className="text-zinc-400">/</span>
+            <span>{playable.length}</span>
+          </span>
+          <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-zinc-400">
+            <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px]">↑</kbd>
+            <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/10 font-mono text-[10px]">↓</kbd>
+            <span>switch</span>
+          </span>
+        </div>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => setLoungeMode((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition ${
               loungeMode
-                ? 'bg-violet-500/20 border-violet-400/50 text-violet-200'
-                : 'bg-white/5 border-white/10 text-neutral-300 hover:bg-white/10'
+                ? 'bg-violet-500/25 border-violet-400/55 text-violet-100 shadow-[0_0_16px_-6px_rgba(139,92,246,0.65)]'
+                : 'bg-white/[0.05] border-white/10 text-neutral-300 hover:bg-white/10'
             }`}
           >
             <Shuffle className="w-3.5 h-3.5" />
-            <span>{loungeMode ? 'Lounge ON (15s)' : 'Auto-Shuffle Lounge'}</span>
+            <span>{loungeMode ? 'Lounge ON (15s)' : 'Auto-Shuffle'}</span>
           </button>
           <button
             type="button"
             onClick={() => setMuted((m) => !m)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition"
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold transition ${
+              muted
+                ? 'bg-white/[0.05] hover:bg-white/10 border-white/10 text-neutral-200'
+                : 'bg-emerald-500/18 border-emerald-400/40 text-emerald-200'
+            }`}
           >
-            {muted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5" />}
-            <span>{muted ? 'Muted' : 'Sound'}</span>
+            {muted ? <VolumeX className="w-3.5 h-3.5 text-rose-300" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-300" />}
+            <span>{muted ? 'Muted' : 'Sound ON'}</span>
           </button>
         </div>
       </div>
@@ -172,8 +191,21 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
             setIndex((i) => (i - 1 + playable.length) % playable.length);
           }
         }}
-        className="dc-theater-player relative rounded-2xl overflow-hidden bg-black border border-white/15 aspect-[9/14] max-h-[75vh] mx-auto flex items-center justify-center shadow-2xl"
+        className="dc-theater-player relative rounded-3xl overflow-hidden bg-black border border-violet-400/25 aspect-[9/14] max-h-[75vh] mx-auto flex items-center justify-center shadow-[0_28px_72px_-20px_rgba(0,0,0,0.92),0_0_44px_-18px_rgba(139,92,246,0.38)]"
       >
+        <div className="pointer-events-none absolute top-3 left-3 right-3 z-10 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[10px] font-bold uppercase tracking-wider text-violet-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
+            <span>Velvet Reels</span>
+          </span>
+          {current.has_subtitles && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-violet-500/80 backdrop-blur-md border border-violet-300/40 text-[10px] font-bold text-white">
+              <Captions className="w-3 h-3" />
+              <span>CC</span>
+            </span>
+          )}
+        </div>
+
         {currentStreamUrl ? (
           <video
             ref={reelVideoRef}
@@ -215,13 +247,13 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
           />
         ) : (
           <div className="flex items-center gap-2 text-xs font-mono text-neutral-300">
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="w-4 h-4 animate-spin text-violet-400" />
             <span>Securing stream...</span>
           </div>
         )}
 
         {reelError && (
-          <div className="absolute inset-0 bg-black/80 flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10">
+          <div className="absolute inset-0 bg-black/85 backdrop-blur-sm flex flex-col items-center justify-center gap-2.5 p-4 text-center z-10">
             <p className="text-xs font-semibold text-white">Could not load this clip</p>
             <button
               type="button"
@@ -230,7 +262,7 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
                 setReelError(false);
                 refreshUrl(current.video_id);
               }}
-              className="btn-accent px-3.5 py-1.5 rounded-xl text-xs font-semibold"
+              className="btn-accent px-4 py-1.5 rounded-full text-xs font-bold"
             >
               Retry
             </button>
@@ -239,8 +271,8 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
 
         {paused && !suspended && !reelError && currentStreamUrl && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="w-12 h-12 rounded-full bg-black/70 border border-white/25 flex items-center justify-center text-white backdrop-blur-sm">
-              <Play className="w-5 h-5 fill-current ml-0.5" />
+            <div className="w-14 h-14 rounded-full bg-black/70 border border-violet-300/35 shadow-[0_0_28px_rgba(139,92,246,0.45)] flex items-center justify-center text-white backdrop-blur-md">
+              <Play className="w-6 h-6 fill-current ml-0.5" />
             </div>
           </div>
         )}
@@ -250,7 +282,7 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
             type="button"
             aria-label="Previous clip"
             onClick={() => setIndex((i) => (i - 1 + playable.length) % playable.length)}
-            className="p-2.5 rounded-full bg-black/65 hover:bg-black/90 border border-white/15 text-white transition"
+            className="p-2.5 rounded-full bg-black/60 hover:bg-violet-500/40 backdrop-blur-md border border-white/20 text-white transition"
           >
             <ChevronUp className="w-4 h-4" />
           </button>
@@ -258,31 +290,37 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
             type="button"
             aria-label="Next clip"
             onClick={() => setIndex((i) => (i + 1) % playable.length)}
-            className="p-2.5 rounded-full bg-black/65 hover:bg-black/90 border border-white/15 text-white transition"
+            className="p-2.5 rounded-full bg-black/60 hover:bg-violet-500/40 backdrop-blur-md border border-white/20 text-white transition"
           >
             <ChevronDown className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="absolute inset-x-0 bottom-0 p-4 bg-gradient-to-t from-black/90 via-black/45 to-transparent flex items-end justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-sm font-bold text-white truncate">{title}</p>
-            <p className="text-[11px] text-neutral-300">
-              {[
-                current.resolution_tag,
-                formatDuration(current.duration_seconds),
-                formatBytes(current.file_size_bytes),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
+        <div className="absolute inset-x-0 bottom-0 p-4 pb-5 bg-gradient-to-t from-black/95 via-black/55 to-transparent flex items-end justify-between gap-3">
+          <div className="min-w-0 space-y-1.5">
+            <p className="font-display text-sm font-bold text-white truncate">{title}</p>
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+              {current.resolution_tag && (
+                <span className="px-1.5 py-0.5 rounded-md bg-violet-500/30 border border-violet-300/35 text-violet-100 font-bold">
+                  {current.resolution_tag}
+                </span>
+              )}
+              {formatDuration(current.duration_seconds) && (
+                <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-white">
+                  {formatDuration(current.duration_seconds)}
+                </span>
+              )}
+              <span className="px-1.5 py-0.5 rounded-md bg-white/10 text-neutral-200">
+                {formatBytes(current.file_size_bytes)}
+              </span>
+            </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => onPlay(current)}
               title="Open full player"
-              className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white transition"
+              className="p-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/15 text-white transition"
             >
               <Maximize2 className="w-4 h-4" />
             </button>
@@ -291,7 +329,7 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
                 type="button"
                 onClick={() => onOpenSubtitles(current)}
                 title="Generate Subtitles"
-                className="p-2 rounded-xl bg-violet-500/25 hover:bg-violet-500/40 text-violet-200 transition"
+                className="p-2 rounded-xl bg-violet-500/30 hover:bg-violet-500/45 backdrop-blur-md border border-violet-300/35 text-violet-100 transition"
               >
                 <Captions className="w-4 h-4" />
               </button>
@@ -300,7 +338,7 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
               type="button"
               onClick={() => onDownloadDevice(current)}
               title="Download"
-              className="p-2 rounded-xl bg-white/15 hover:bg-white/25 text-white transition"
+              className="p-2 rounded-xl bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/15 text-white transition"
             >
               <Download className="w-4 h-4" />
             </button>
@@ -308,15 +346,18 @@ export const VaultReelsView: React.FC<VaultViewProps> = ({
               type="button"
               onClick={() => onDelete(current.video_id, title)}
               title="Delete"
-              className="p-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 transition"
+              className="p-2 rounded-xl bg-rose-500/25 hover:bg-rose-500/40 backdrop-blur-md border border-rose-300/30 text-rose-200 transition"
             >
               <Trash2 className="w-4 h-4" />
             </button>
           </div>
         </div>
 
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/15">
-          <div className="h-full bg-violet-400 transition-[width] duration-150" style={{ width: `${progressPct}%` }} />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1.5 bg-white/15">
+          <div
+            className="h-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-sky-400 shadow-[0_0_12px_rgba(167,139,250,0.85)] transition-[width] duration-150"
+            style={{ width: `${progressPct}%` }}
+          />
         </div>
       </div>
     </div>
@@ -374,38 +415,47 @@ export const VaultSplitWallView: React.FC<{
 
   if (playable.length === 0) {
     return (
-      <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-10 text-center text-sm text-neutral-400">
-        Split Wall requires downloaded/ready Vault videos.
+      <div className="dc-vault-command rounded-2xl p-12 text-center space-y-3">
+        <div className="w-12 h-12 mx-auto rounded-2xl bg-violet-500/15 border border-violet-400/35 flex items-center justify-center">
+          <Grid2x2 className="w-5 h-5 text-violet-300" />
+        </div>
+        <p className="font-display text-sm font-bold text-white">Split Wall needs ready Vault clips</p>
+        <p className="text-xs text-neutral-400">Downloaded or locally ready clips will appear in multi-tile playback.</p>
       </div>
     );
   }
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setSlotCount(2)}
-            className={`px-3 py-1.5 rounded-xl border font-semibold transition ${
-              slotCount === 2
-                ? 'bg-violet-500/25 border-violet-400/50 text-white'
-                : 'bg-white/5 border-white/10 text-neutral-400 hover:text-white'
-            }`}
-          >
-            2-Up Split
-          </button>
-          <button
-            type="button"
-            onClick={() => setSlotCount(4)}
-            className={`px-3 py-1.5 rounded-xl border font-semibold transition ${
-              slotCount === 4
-                ? 'bg-violet-500/25 border-violet-400/50 text-white'
-                : 'bg-white/5 border-white/10 text-neutral-400 hover:text-white'
-            }`}
-          >
-            2×2 Wall
-          </button>
+      <div className="dc-vault-stat rounded-2xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-xl bg-white/[0.04] border border-white/10 p-1 gap-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setSlotCount(2)}
+              className={`px-3 py-1 rounded-lg font-semibold transition ${
+                slotCount === 2
+                  ? 'bg-violet-500/30 border border-violet-400/45 text-white'
+                  : 'border border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              2-Up Split
+            </button>
+            <button
+              type="button"
+              onClick={() => setSlotCount(4)}
+              className={`px-3 py-1 rounded-lg font-semibold transition ${
+                slotCount === 4
+                  ? 'bg-violet-500/30 border border-violet-400/45 text-white'
+                  : 'border border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              2×2 Wall
+            </button>
+          </div>
+          <span className="hidden sm:inline text-[11px] text-zinc-400">
+            {activeAudioIdx !== null ? `Audio focused on Tile ${activeAudioIdx + 1}` : 'Tap speaker on any tile for audio'}
+          </span>
         </div>
 
         <button
@@ -420,24 +470,35 @@ export const VaultSplitWallView: React.FC<{
               return (s + step) % playable.length;
             })
           }
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-neutral-200 transition"
+          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-xs font-semibold text-violet-100 transition"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           <span>Shuffle Wall</span>
         </button>
       </div>
 
-      <div ref={wallRef} className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div ref={wallRef} className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         {visibleSlots.map((v, idx) => {
           const tileMuted = suspended || activeAudioIdx !== idx;
+          const isAudioFocused = activeAudioIdx === idx;
           const tileSigned = wallSignedUrls[v.video_id];
           const tileStreamUrl = tileSigned?.streamUrl;
           const tilePosterUrl = tileSigned?.posterUrl ?? v.poster_url ?? undefined;
           return (
             <div
               key={`${v.video_id}-${idx}`}
-              className="dc-theater-player relative rounded-2xl overflow-hidden bg-black border border-white/15 aspect-video group flex items-center justify-center"
+              className={`dc-theater-player relative rounded-2xl overflow-hidden bg-black border aspect-video group flex items-center justify-center transition-all duration-200 ${
+                isAudioFocused
+                  ? 'border-violet-400/70 shadow-[0_0_28px_-8px_rgba(139,92,246,0.6)]'
+                  : 'border-white/15 hover:border-violet-400/35'
+              }`}
             >
+              {isAudioFocused && (
+                <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-violet-500/85 backdrop-blur-md border border-violet-200/40 text-[10px] font-bold uppercase tracking-wider text-white">
+                  <Volume2 className="w-3 h-3" />
+                  <span>Audio</span>
+                </div>
+              )}
               {tileStreamUrl ? (
                 <video
                   src={tileStreamUrl}
@@ -460,25 +521,29 @@ export const VaultSplitWallView: React.FC<{
                   className="w-full h-full object-cover cursor-pointer"
                 />
               ) : (
-                <Loader2 className="w-4 h-4 animate-spin text-neutral-400" />
+                <Loader2 className="w-4 h-4 animate-spin text-violet-400" />
               )}
-              <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/85 to-transparent flex items-center justify-between gap-2 opacity-90 group-hover:opacity-100 transition">
-                <span className="text-xs font-semibold text-white truncate">
+              <div className="absolute inset-x-0 bottom-0 p-3 bg-gradient-to-t from-black/90 via-black/45 to-transparent flex items-center justify-between gap-2 opacity-92 group-hover:opacity-100 transition">
+                <span className="text-xs font-bold text-white truncate">
                   {formatDisplayTitle(v.title)}
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
-                    aria-label={activeAudioIdx === idx ? 'Mute tile' : 'Unmute tile'}
+                    aria-label={isAudioFocused ? 'Mute tile' : 'Unmute tile'}
                     onClick={() => setActiveAudioIdx((cur) => (cur === idx ? null : idx))}
-                    className="p-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white shrink-0"
+                    className={`p-1.5 rounded-lg backdrop-blur-md border shrink-0 transition ${
+                      isAudioFocused
+                        ? 'bg-violet-500/40 border-violet-300/50 text-white'
+                        : 'bg-white/15 hover:bg-white/25 border-white/15 text-white'
+                    }`}
                   >
-                    {activeAudioIdx === idx ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+                    {isAudioFocused ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
                   </button>
                   <button
                     type="button"
                     onClick={() => onPlay(v)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-bold text-white shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/15 text-[11px] font-bold text-white shrink-0 transition"
                   >
                     <Maximize2 className="w-3 h-3" />
                     <span>Expand</span>

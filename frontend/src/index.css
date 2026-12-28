@@ -893,6 +893,46 @@ html[data-theme="light"] .dc-kpi-card:hover {
   animation: dcPrismAura 2.3s ease-in-out infinite;
 }
 
+/* Velvet Vault Command Surface & Card Frame (Dark & Light Mode Adaptive) */
+.dc-vault-command {
+  background: linear-gradient(145deg, rgba(21, 18, 38, 0.92) 0%, rgba(11, 13, 22, 0.96) 58%, rgba(14, 15, 28, 0.94) 100%);
+  border: 1px solid rgba(167, 139, 250, 0.22);
+  box-shadow: 0 24px 60px -30px rgba(0, 0, 0, 0.85), 0 0 36px -22px rgba(139, 92, 246, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html[data-theme="light"] .dc-vault-command {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.98) 0%, rgba(245, 243, 255, 0.95) 100%) !important;
+  border-color: rgba(109, 40, 217, 0.18) !important;
+  box-shadow: 0 16px 40px -24px rgba(109, 40, 217, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+}
+
+.dc-vault-card-frame {
+  background: rgba(15, 18, 28, 0.72);
+  border: 1px solid rgba(167, 139, 250, 0.14);
+  box-shadow: 0 12px 30px -18px rgba(0, 0, 0, 0.75);
+}
+.dc-vault-card-frame:hover {
+  border-color: rgba(167, 139, 250, 0.38);
+  box-shadow: 0 18px 38px -18px rgba(0, 0, 0, 0.88), 0 0 26px -14px rgba(139, 92, 246, 0.42);
+}
+html[data-theme="light"] .dc-vault-card-frame {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+  box-shadow: 0 8px 22px -14px rgba(15, 23, 42, 0.12) !important;
+}
+html[data-theme="light"] .dc-vault-card-frame:hover {
+  border-color: rgba(109, 40, 217, 0.34) !important;
+  box-shadow: 0 14px 28px -14px rgba(109, 40, 217, 0.18) !important;
+}
+
+.dc-vault-stat {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+html[data-theme="light"] .dc-vault-stat {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
 /* Responsive Cinema-Proportioned HTML5 Subtitles (Clean, Screen-Scaled, Never Oversized) */
 video::cue {
   font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;

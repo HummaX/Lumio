@@ -4,7 +4,6 @@ import {
   Alert,
   Animated,
   FlatList,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -22,14 +21,13 @@ import {
   Captions,
   Check,
   CheckSquare,
+  Cloud,
   CloudUpload,
-  Download,
   Film,
   Globe,
   Heart,
   Lock,
   MoreVertical,
-  Play,
   RefreshCw,
   Search,
   Trash2,
@@ -49,9 +47,10 @@ import { VaultActionSheets } from './vault/VaultActionSheets';
 import { MIDNIGHT } from '../theme/palette';
 import { FONTS, TABULAR_NUMS } from '../theme/typography';
 
-const CARD_TOP_SCRIM = ['rgba(9, 10, 11, 0.52)', 'rgba(9, 10, 11, 0)'] as const;
+const HEADER_AMBIENT_GLOW = ['rgba(139, 92, 246, 0.16)', 'rgba(99, 102, 241, 0.05)', 'rgba(6, 8, 14, 0)'] as const;
+const CARD_TOP_SCRIM = ['rgba(6, 8, 14, 0.58)', 'rgba(6, 8, 14, 0)'] as const;
 const CARD_TOP_SCRIM_STYLE = { bottom: '68%' } as const;
-const CARD_BOTTOM_SCRIM = ['rgba(9, 10, 11, 0)', 'rgba(9, 10, 11, 0.65)', 'rgba(9, 10, 11, 0.95)'] as const;
+const CARD_BOTTOM_SCRIM = ['rgba(6, 8, 14, 0)', 'rgba(6, 8, 14, 0.68)', 'rgba(6, 8, 14, 0.96)'] as const;
 const CARD_BOTTOM_SCRIM_STYLE = { top: '42%' } as const;
 
 type VaultFilter = 'all' | 'ready' | 'offline' | 'favorites';
@@ -196,6 +195,24 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
       loadVaultVideos(false);
     }
   }, [visible, notificationsVersion, loadVaultVideos]);
+
+  const vaultStats = useMemo(() => {
+    let totalBytes = 0;
+    let readyCount = 0;
+    let offlineCount = 0;
+    let favCount = 0;
+    let ccCount = 0;
+    let driveCount = 0;
+    for (const v of videos) {
+      totalBytes += Number(v.file_size_bytes || 0);
+      if (v.status === 'LOCAL_READY' || v.status === 'READY' || v.status === 'REMOTE_ONLY') readyCount += 1;
+      if (offlineVideoIds.has(v.video_id)) offlineCount += 1;
+      if (v.is_favorite) favCount += 1;
+      if (v.has_subtitles) ccCount += 1;
+      if (v.source === 'GDRIVE') driveCount += 1;
+    }
+    return { total: videos.length, totalBytes, readyCount, offlineCount, favCount, ccCount, driveCount };
+  }, [videos, offlineVideoIds]);
 
   const displayedVideos = useMemo(() => {
     let list = videos;
@@ -346,6 +363,20 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
     [showVaultNotice]
   );
 
+  const handleMoveToMain = useCallback(
+    async (v: VideoItem) => {
+      setActionItem(null);
+      try {
+        await api.setMediaFlags(v.video_id, { is_hidden: false });
+        setVideos((prev) => prev.filter((x) => x.video_id !== v.video_id));
+        showVaultNotice(`✅ Moved "${formatDisplayTitle(v.title)}" to Main Library`);
+      } catch (err: unknown) {
+        showVaultNotice(err instanceof Error ? err.message : 'Could not move clip to Main Library');
+      }
+    },
+    [showVaultNotice]
+  );
+
   if (!visible) return null;
 
   const showSearchBar = searchOpen || search.length > 0;
@@ -360,8 +391,9 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
       onRequestClose={onClose}
     >
       <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-        {/* Top Midnight Glass Vault Header */}
+        {/* Top Midnight Glass Vault Header with Ambient Violet Glow */}
         <View style={styles.topChrome}>
+          <LinearFade colors={HEADER_AMBIENT_GLOW} style={StyleSheet.absoluteFill} />
           <View style={styles.headerRow}>
             <TouchableOpacity onPress={onClose} style={styles.iconCircle} accessibilityLabel="Close Private Vault">
               <ArrowLeft size={18} color="#f8fafc" />
@@ -369,7 +401,7 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
 
             <View style={styles.brandCenter}>
               <View style={styles.lockEmblem}>
-                <Lock size={15} color="#c4b5fd" />
+                <Lock size={15} color="#d8b4fe" />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.eyebrow}>VELVET VAULT</Text>
@@ -381,6 +413,15 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                     <Text style={styles.countPillText}>{videos.length}</Text>
                   </View>
                 </View>
+                <Text numberOfLines={1} style={styles.summaryMeta}>
+                  {[
+                    formatBytes(vaultStats.totalBytes),
+                    vaultStats.ccCount > 0 ? `${vaultStats.ccCount} CC` : null,
+                    vaultStats.driveCount > 0 ? `${vaultStats.driveCount} Drive` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
               </View>
             </View>
 
@@ -456,16 +497,16 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
             </View>
           )}
 
-          {/* Filter Capsule */}
+          {/* Filter Capsule with Live Counts */}
           <View style={styles.segmentTrack}>
             {(
               [
-                { id: 'all', label: 'All' },
-                { id: 'ready', label: 'Ready' },
-                { id: 'offline', label: 'Offline' },
-                { id: 'favorites', label: 'Favs' },
+                { id: 'all', label: 'All', count: vaultStats.total },
+                { id: 'ready', label: 'Ready', count: vaultStats.readyCount },
+                { id: 'offline', label: 'Offline', count: vaultStats.offlineCount },
+                { id: 'favorites', label: 'Favs', count: vaultStats.favCount },
               ] as const
-            ).map(({ id, label }) => {
+            ).map(({ id, label, count }) => {
               const active = filter === id;
               return (
                 <TouchableOpacity
@@ -479,6 +520,9 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                 >
                   <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
                     {label}
+                  </Text>
+                  <Text style={[styles.segmentCount, active && styles.segmentCountActive]}>
+                    {count}
                   </Text>
                 </TouchableOpacity>
               );
@@ -612,7 +656,11 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                 : null;
               const isOffline = offlineVideoIds.has(item.video_id);
               const isDownloading = item.status === 'DOWNLOADING' || item.status === 'PROCESSING';
-              const durText = formatDuration(Number(item.duration_seconds || 0));
+              const isDriveBacked = item.source === 'GDRIVE';
+              const durSecs = Number(item.duration_seconds || 0);
+              const posSecs = Number(item.last_position_seconds || 0);
+              const watchPct = durSecs > 0 && posSecs > 5 ? Math.min(100, Math.round((posSecs / durSecs) * 100)) : 0;
+              const durText = formatDuration(durSecs);
               const isSelected = selectedIds.has(item.video_id);
               return (
                 <TouchableOpacity
@@ -667,6 +715,11 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                           <Text style={styles.ccBadgeText}>CC</Text>
                         </View>
                       ) : null}
+                      {isDriveBacked ? (
+                        <View style={styles.driveBadge}>
+                          <Cloud size={9.5} color="#d1fae5" />
+                        </View>
+                      ) : null}
                     </View>
 
                     <View style={styles.cardTopRight}>
@@ -715,6 +768,12 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                       ) : null}
                     </View>
                   </View>
+
+                  {watchPct > 0 && (
+                    <View style={styles.cardProgressTrack}>
+                      <View style={[styles.cardProgressFill, { width: `${watchPct}%` }]} />
+                    </View>
+                  )}
                 </TouchableOpacity>
               );
             }}
@@ -928,12 +987,14 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
           sortOptions={VAULT_SORT_OPTIONS}
           uploadingDriveId={uploadingDriveId}
           bottomInset={insets.bottom}
-          styles={styles}
+          serverBase={serverBase}
+          authToken={authToken}
           onCloseAction={() => setActionItem(null)}
           onPlay={playVaultVideo}
           onOpenSubtitles={setSubtitleItem}
           onDownloadOffline={handleDownloadToPhone}
           onUploadToDrive={handleUploadToDrive}
+          onMoveToMain={handleMoveToMain}
           onToggleFavorite={handleToggleFavorite}
           onDelete={handleDeleteVideo}
           onCloseSort={() => setSortSheetOpen(false)}
@@ -1013,6 +1074,13 @@ const styles = StyleSheet.create({
     color: '#e9d5ff',
     fontSize: 10.5,
     fontFamily: FONTS.extrabold,
+    ...TABULAR_NUMS,
+  },
+  summaryMeta: {
+    color: MIDNIGHT.textMuted,
+    fontSize: 10.5,
+    fontFamily: FONTS.semibold,
+    marginTop: 1,
     ...TABULAR_NUMS,
   },
   headerActions: {
@@ -1208,8 +1276,10 @@ const styles = StyleSheet.create({
   },
   segmentBtn: {
     flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
     paddingVertical: 7.5,
     borderRadius: 999,
   },
@@ -1223,6 +1293,16 @@ const styles = StyleSheet.create({
   },
   segmentTextActive: {
     color: '#09090b',
+    fontFamily: FONTS.extrabold,
+  },
+  segmentCount: {
+    color: MIDNIGHT.textSubtle,
+    fontSize: 10,
+    fontFamily: FONTS.bold,
+    ...TABULAR_NUMS,
+  },
+  segmentCountActive: {
+    color: 'rgba(9, 9, 11, 0.72)',
     fontFamily: FONTS.extrabold,
   },
   gridContent: {
@@ -1367,6 +1447,28 @@ const styles = StyleSheet.create({
     fontSize: 9,
     fontFamily: FONTS.bold,
     letterSpacing: 0.3,
+  },
+  driveBadge: {
+    width: 20,
+    height: 18,
+    borderRadius: 999,
+    backgroundColor: 'rgba(16, 185, 129, 0.85)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 243, 208, 0.5)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardProgressTrack: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 3,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  cardProgressFill: {
+    height: '100%',
+    backgroundColor: '#c084fc',
   },
   emptyCard: {
     margin: 16,

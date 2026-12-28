@@ -260,8 +260,7 @@ test('Regression: Non-admin users never see VPN status, lock suite & Play Next a
   assert.match(lib, /if \(!isAdmin\) return;/, 'useCinemaLibrary must not poll VPN/admin telemetry for non-admins');
 
   const settings = readMobileFile('src/components/AccountSettingsModal.tsx');
-  assert.doesNotMatch(settings, /Panic Gesture|App Lock|Recents Blackout|Open Private Vault|Secret Web Vault/i);
-  assert.match(settings, /Shuffle Avatar/, 'AccountSettingsModal must provide Shuffle Avatar');
+  assert.doesNotMatch(settings, /Panic Gesture|App Lock|Recents Blackout|Open Private Vault|Secret Web Vault|Shuffle Avatar/i);
   assert.match(settings, /Shared Cache/, 'AccountSettingsModal must display Shared Cache quota info');
 
   const appSrc = readMobileFile('src/App.tsx');

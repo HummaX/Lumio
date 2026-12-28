@@ -22,7 +22,6 @@ import {
   KeyRound,
   LogOut,
   RefreshCw,
-  Shuffle,
   Smartphone,
   Sparkles,
   Trash2,
@@ -40,7 +39,6 @@ interface AccountSettingsModalProps {
   visible: boolean;
   user: UserSession | null;
   initialUpdateInfo?: AppUpdateStatus | null;
-  onAvatarUpdated?: (avatar: string) => void;
   onUpdateFound?: (status: AppUpdateStatus) => void;
   onTriggerUpdate?: () => void;
   onClose: () => void;
@@ -52,7 +50,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   visible,
   user,
   initialUpdateInfo = null,
-  onAvatarUpdated,
   onUpdateFound,
   onTriggerUpdate,
   onClose,
@@ -75,7 +72,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [storageUsage, setStorageUsage] = useState<AppStorageUsage | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
   const [quota, setQuota] = useState<UserStorageQuota | null>(null);
-  const [shufflingAvatar, setShufflingAvatar] = useState(false);
 
   useEffect(() => {
     if (initialUpdateInfo) setUpdateInfo(initialUpdateInfo);
@@ -179,22 +175,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     }
   };
 
-  const handleShuffleAvatar = async () => {
-    if (shufflingAvatar) return;
-    setShufflingAvatar(true);
-    try {
-      const res = await api.updateMyAvatar();
-      if (res.avatar) {
-        onAvatarUpdated?.(res.avatar);
-        onNotify?.('Avatar updated');
-      }
-    } catch (err: unknown) {
-      onNotify?.(err instanceof Error ? err.message : 'Could not update avatar');
-    } finally {
-      setShufflingAvatar(false);
-    }
-  };
-
   const handleClearCache = () => {
     Alert.alert(
       'Clear App Cache',
@@ -287,19 +267,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       @{user.username} · {cleanServerHost}
                     </Text>
                   </View>
-                  <TouchableOpacity
-                    onPress={handleShuffleAvatar}
-                    disabled={shufflingAvatar}
-                    activeOpacity={0.8}
-                    style={styles.shuffleBtn}
-                  >
-                    {shufflingAvatar ? (
-                      <ActivityIndicator size="small" color="#38bdf8" />
-                    ) : (
-                      <Shuffle size={12} color="#38bdf8" />
-                    )}
-                    <Text style={styles.shuffleBtnText}>Shuffle Avatar</Text>
-                  </TouchableOpacity>
                 </View>
               </View>
             )}
@@ -715,20 +682,6 @@ const styles = StyleSheet.create({
   profileSubRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
   profileSub: { color: '#94a3b8', fontSize: 12, flex: 1 },
-  shuffleBtn: {
-    alignSelf: 'flex-start',
-    marginTop: 2,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-  },
-  shuffleBtnText: { color: '#e2e8f0', fontSize: 11.5, fontWeight: '700' },
   sectionLabel: {
     color: '#71717a',
     fontSize: 10.5,

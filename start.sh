@@ -416,6 +416,12 @@ fi
 
 # 5. Print URL and quick instructions
 HOST_IP="$(curl -fsS --max-time 2 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo '127.0.0.1')"
+VPN_READY="0"
+if [ -s "${REPO_ROOT}/gluetun/wireguard/wg0.conf" ] || grep -qE '^WIREGUARD_PRIVATE_KEY=.+' "${REPO_ROOT}/.env" 2>/dev/null; then
+  if [ "$($SUDO docker inspect -f '{{.State.Running}}' media_gluetun 2>/dev/null || true)" = "true" ]; then
+    VPN_READY="1"
+  fi
+fi
 echo ""
 echo "[5/5] Lumio is running!"
 if [ -n "${DOMAIN}" ] && [ "${DOMAIN}" != ":80" ]; then
@@ -424,4 +430,8 @@ else
   echo "  Web UI:     http://${HOST_IP}"
 fi
 echo "  API Direct: http://${HOST_IP}:8000"
-echo "  Tip: Click the VPN pill in the top bar -> 'Upload .conf' to connect WireGuard right from your browser."
+if [ "${VPN_READY}" = "1" ]; then
+  echo "  VPN:        WireGuard connected (Gluetun running)"
+else
+  echo "  Tip: Click the VPN pill in the top bar -> 'Upload .conf' to connect WireGuard right from your browser."
+fi

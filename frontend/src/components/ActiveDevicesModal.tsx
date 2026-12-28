@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { HardDrive, Loader2, LogOut, Monitor, Shuffle, Smartphone, Sparkles, X } from 'lucide-react';
+import { HardDrive, Loader2, LogOut, Monitor, Smartphone, Sparkles, X } from 'lucide-react';
 import { api } from '../api/client';
 import { DeviceSessionItem, UserSession, UserStorageQuota } from '../types';
 import { formatBytes } from '../utils/format';
@@ -11,7 +11,6 @@ interface ActiveDevicesModalProps {
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void;
   onCurrentDeviceSignedOut?: () => void;
   user?: UserSession | null;
-  onAvatarUpdated?: (avatar: string) => void;
 }
 
 export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
@@ -20,12 +19,10 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
   onNotify,
   onCurrentDeviceSignedOut,
   user,
-  onAvatarUpdated,
 }) => {
   const [devices, setDevices] = useState<DeviceSessionItem[]>([]);
   const [quota, setQuota] = useState<UserStorageQuota | null>(null);
   const [loading, setLoading] = useState(false);
-  const [shuffling, setShuffling] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -53,22 +50,6 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
   const quotaPct = quota && quota.quota_bytes > 0
     ? Math.min(100, Math.round((quota.total_bytes / quota.quota_bytes) * 100))
     : 0;
-
-  const handleShuffleAvatar = async () => {
-    if (shuffling) return;
-    setShuffling(true);
-    try {
-      const res = await api.updateMyAvatar();
-      if (res.avatar) {
-        onAvatarUpdated?.(res.avatar);
-        onNotify('Avatar updated', 'success');
-      }
-    } catch (err: unknown) {
-      onNotify(err instanceof Error ? err.message : 'Could not update avatar', 'error');
-    } finally {
-      setShuffling(false);
-    }
-  };
 
   return (
     <div
@@ -119,15 +100,6 @@ export const ActiveDevicesModal: React.FC<ActiveDevicesModalProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] font-mono text-zinc-400 truncate">@{user.username}</p>
-                <button
-                  type="button"
-                  onClick={handleShuffleAvatar}
-                  disabled={shuffling}
-                  className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-[11px] font-semibold text-zinc-100 transition disabled:opacity-50"
-                >
-                  {shuffling ? <Loader2 className="w-3 h-3 animate-spin" /> : <Shuffle className="w-3 h-3 text-sky-300" />}
-                  <span>Shuffle Avatar</span>
-                </button>
               </div>
             </div>
           )}

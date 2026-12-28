@@ -905,7 +905,6 @@ export default function App() {
           visible={accountOpen}
           user={user}
           initialUpdateInfo={appUpdate}
-          onAvatarUpdated={(avatar) => setUser((prev) => (prev ? { ...prev, avatar } : prev))}
           onUpdateFound={setAppUpdate}
           onTriggerUpdate={() => {
             setAccountOpen(false);

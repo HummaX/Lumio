@@ -2542,7 +2542,6 @@ const AppContent: React.FC<AppContentProps> = ({
             onClose={() => setDevicesModalOpen(false)}
             onNotify={showToast}
             user={user}
-            onAvatarUpdated={(avatar) => setUser((prev) => (prev ? { ...prev, avatar } : prev))}
             onCurrentDeviceSignedOut={async () => {
               setDevicesModalOpen(false);
               await api.logout();

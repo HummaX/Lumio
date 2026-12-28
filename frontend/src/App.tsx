@@ -71,6 +71,9 @@ const DriveWorkspace = lazy(() =>
 const AdminConsole = lazy(() =>
   import('./components/AdminConsole').then((m) => ({ default: m.AdminConsole }))
 );
+const DocsPage = lazy(() =>
+  import('./components/docs/DocsPage').then((m) => ({ default: m.DocsPage }))
+);
 const DriveModal = lazy(() =>
   import('./components/DriveModal').then((m) => ({ default: m.DriveModal }))
 );
@@ -142,6 +145,7 @@ interface AppContentProps {
   isAdminRoute: boolean;
   isVaultRoute: boolean;
   isDriveRoute: boolean;
+  isDocsRoute: boolean;
   toasts: ToastMessage[];
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   dismissToast: (id: string) => void;
@@ -159,6 +163,7 @@ const AppContent: React.FC<AppContentProps> = ({
   isAdminRoute,
   isVaultRoute,
   isDriveRoute,
+  isDocsRoute,
   toasts,
   showToast,
   dismissToast,
@@ -282,7 +287,7 @@ const AppContent: React.FC<AppContentProps> = ({
     fetchNextPage,
   } = useInfiniteQuery<MediaPage>({
     queryKey: mediaQueryKey,
-    enabled: Boolean(user) && !isAdminRoute && !isDriveRoute,
+    enabled: Boolean(user) && !isAdminRoute && !isDriveRoute && !isDocsRoute,
     initialPageParam: 1,
     queryFn: ({ pageParam, signal }) => {
       const verifyDrive = forceVerifyDriveRef.current;
@@ -306,7 +311,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
   const { data: baseMediaInfinite } = useInfiniteQuery<MediaPage>({
     queryKey: baseMediaQueryKey,
-    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute && !isDriveRoute && !isSameAsBase,
+    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute && !isDriveRoute && !isDocsRoute && !isSameAsBase,
     initialPageParam: 1,
     queryFn: ({ pageParam, signal }) =>
       api.listMedia(
@@ -323,13 +328,13 @@ const AppContent: React.FC<AppContentProps> = ({
 
   const { data: playlists = [] } = useQuery<PlaylistItem[]>({
     queryKey: ['playlists', user?.username || ''],
-    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute,
+    enabled: Boolean(user) && !isAdminRoute && !isVaultRoute && !isDocsRoute,
     queryFn: () => api.getPlaylists(),
   });
 
   const { data: homeCatalogData } = useQuery<{ items: CatalogItem[] }>({
     queryKey: ['catalog-home'],
-    enabled: Boolean(user) && canDiscover && !isAdminRoute && !isVaultRoute,
+    enabled: Boolean(user) && canDiscover && !isAdminRoute && !isVaultRoute && !isDocsRoute,
     staleTime: 5 * 60_000,
     queryFn: async () => {
       const [mRes, sRes] = await Promise.all([
@@ -699,6 +704,7 @@ const AppContent: React.FC<AppContentProps> = ({
         e.key.toLowerCase() === 'k' &&
         !isAdminRoute &&
         !isVaultRoute &&
+        !isDocsRoute &&
         !activePlayerVideo &&
         !confirmState.isOpen &&
         !devicesModalOpen
@@ -715,6 +721,7 @@ const AppContent: React.FC<AppContentProps> = ({
         !isEditable &&
         !isAdminRoute &&
         !isVaultRoute &&
+        !isDocsRoute &&
         !activePlayerVideo &&
         !confirmState.isOpen &&
         !devicesModalOpen
@@ -756,7 +763,7 @@ const AppContent: React.FC<AppContentProps> = ({
 
   // Global Window Drag-and-Drop Overlay (disabled on admin, vault, non-upload roles, or open upload modals)
   useEffect(() => {
-    if (!user || !canUploads || isAdminRoute || isVaultRoute || isSourcesOpen || isDriveOpen || Boolean(activePlayerVideo)) {
+    if (!user || !canUploads || isAdminRoute || isVaultRoute || isDocsRoute || isSourcesOpen || isDriveOpen || Boolean(activePlayerVideo)) {
       dragDepthRef.current = 0;
       setDraggingFiles(false);
       return;
@@ -1106,6 +1113,7 @@ const AppContent: React.FC<AppContentProps> = ({
             theme={theme}
             onToggleTheme={toggleTheme}
             onBackToCinema={() => navigateTo('/')}
+            onNavigateDocs={() => navigateTo('/docs')}
             onNotify={showToast}
             onRequestConfirm={requestConfirm}
           />
@@ -1135,6 +1143,23 @@ const AppContent: React.FC<AppContentProps> = ({
             setUser(u);
           }}
         />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (isDocsRoute) {
+    return (
+      <>
+        <Suspense fallback={<div className="min-h-screen" />}>
+          <DocsPage
+            theme={theme}
+            isAdmin={isAdmin}
+            onToggleTheme={toggleTheme}
+            onBackToCinema={() => navigateTo('/')}
+            onNavigateAdmin={isAdmin ? () => navigateTo('/admin') : undefined}
+          />
+        </Suspense>
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -1303,6 +1328,7 @@ const AppContent: React.FC<AppContentProps> = ({
         }}
         onOpenDevices={() => setDevicesModalOpen(true)}
         onNavigateAdmin={() => navigateTo('/admin')}
+        onNavigateDocs={() => navigateTo('/docs')}
         onLogout={async () => {
           await api.logout();
           clearClientSessionState();
@@ -1887,6 +1913,11 @@ export const App: React.FC = () => {
   const isAdminRoute = routePath.startsWith('/admin');
   const isVaultRoute = routePath.startsWith('/v/');
   const isDriveRoute = routePath === '/drive' || routePath.startsWith('/drive/');
+  const isDocsRoute =
+    routePath === '/docs' ||
+    routePath.startsWith('/docs/') ||
+    routePath === '/api-docs' ||
+    routePath.startsWith('/api-docs/');
 
   const handleTransferReady = useCallback(
     (title: string) => {
@@ -1921,6 +1952,7 @@ export const App: React.FC = () => {
         isAdminRoute={isAdminRoute}
         isVaultRoute={isVaultRoute}
         isDriveRoute={isDriveRoute}
+        isDocsRoute={isDocsRoute}
         toasts={toasts}
         showToast={showToast}
         dismissToast={dismissToast}

@@ -27,8 +27,7 @@
   <a href="#-install-the-android-app">Android App</a> •
   <a href="#-set-up-your-server-5-minutes">5-Min Server Setup</a> •
   <a href="#-connect-drive-ai-subtitles--vpn">Connect Services</a> •
-  <a href="docs/DOCUMENTATION.md">Full Docs</a> •
-  <a href="docs/API.md">API Reference</a> •
+  <a href="#-server-requirements">Server Specs</a> •
   <a href="#-everyday-commands--troubleshooting">Troubleshooting</a>
 </p>
 
@@ -158,8 +157,6 @@ flowchart LR
     Go --> GDrive["Google Drive API"]
     Worker --> Colab["Ephemeral Google Colab GPU (Whisper Large V3)"]
 ```
-
-> 📖 Looking for the deep dive? Read the **[Complete Documentation](docs/DOCUMENTATION.md)** (architecture, security, storage guard, env vars, mobile & web internals) and the **[Full API Reference](docs/API.md)** (every REST, SSE, HLS & streaming endpoint with safe redacted examples).
 
 ---
 

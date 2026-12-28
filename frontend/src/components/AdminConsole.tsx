@@ -31,6 +31,7 @@ interface AdminConsoleProps {
   theme: Theme;
   onToggleTheme: (e: React.MouseEvent<HTMLElement>) => void;
   onBackToCinema: () => void;
+  onNavigateDocs?: () => void;
   onNotify: (msg: string, type?: 'info' | 'success' | 'error') => void;
   onRequestConfirm: (opts: { title: string; message: string; confirmLabel?: string }) => Promise<boolean>;
 }
@@ -39,6 +40,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   theme,
   onToggleTheme,
   onBackToCinema,
+  onNavigateDocs,
   onNotify,
   onRequestConfirm,
 }) => {
@@ -145,6 +147,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         theme={theme}
         onToggleTheme={onToggleTheme}
         onBackToCinema={onBackToCinema}
+        onNavigateDocs={onNavigateDocs}
         onRefresh={() => {
           data.refreshAll();
           onNotify('System telemetry synced', 'info');

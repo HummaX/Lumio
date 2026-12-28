@@ -525,6 +525,8 @@ def create_app(
         title="Lumio Media Server",
         description="Private personal cinema, vault, and Google Drive media studio.",
         version="2.1.0",
+        docs_url=None,
+        redoc_url=None,
         lifespan=lifespan,
     )
 
@@ -591,7 +593,7 @@ def create_app(
         response = await call_next(request)
         elapsed = time.perf_counter() - start_ts
 
-        if request.url.path in ("/", "/admin", "/drive") or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/admin", "/drive", "/docs", "/api-docs") or request.url.path.startswith("/static/"):
             response.headers.setdefault("Cache-Control", "no-cache")
         response.headers.setdefault("X-Request-ID", req_id)
 
@@ -766,6 +768,17 @@ def create_app(
                 headers={"Cache-Control": "no-cache"},
             )
         return JSONResponse({"detail": "Admin UI not found"}, status_code=404)
+
+    @app.get("/docs", include_in_schema=False)
+    @app.get("/api-docs", include_in_schema=False)
+    async def serve_docs_spa():
+        if spa_dir is not None:
+            return FileResponse(
+                spa_dir / "index.html",
+                media_type="text/html",
+                headers={"Cache-Control": "no-cache"},
+            )
+        return JSONResponse({"status": "Lumio Docs & API UI"})
 
     @app.get("/v/{slug}", include_in_schema=False)
     async def serve_secret_vault(slug: str):

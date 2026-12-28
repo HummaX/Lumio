@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Moon, RefreshCw, Sun } from 'lucide-react';
+import { ArrowLeft, BookOpen, Moon, RefreshCw, Sun } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
 import { Theme } from '../../hooks/useTheme';
 
@@ -7,6 +7,7 @@ interface AdminHeaderProps {
   theme: Theme;
   onToggleTheme: (e: React.MouseEvent<HTMLElement>) => void;
   onBackToCinema: () => void;
+  onNavigateDocs?: () => void;
   onRefresh: () => void;
 }
 
@@ -14,6 +15,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
   theme,
   onToggleTheme,
   onBackToCinema,
+  onNavigateDocs,
   onRefresh,
 }) => {
   const [syncSpin, setSyncSpin] = useState(false);
@@ -65,6 +67,20 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
           <ArrowLeft className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Back to App</span>
         </a>
+        {onNavigateDocs && (
+          <a
+            href="/docs"
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigateDocs();
+            }}
+            aria-label="Open Docs and API Reference"
+            className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-xs font-semibold bg-violet-500/15 hover:bg-violet-500/25 text-violet-200 border border-violet-400/30 transition"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-violet-300" />
+            <span className="hidden sm:inline">Docs &amp; API</span>
+          </a>
+        )}
         <button
           type="button"
           onClick={handleSync}

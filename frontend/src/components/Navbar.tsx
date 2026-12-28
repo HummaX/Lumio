@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   ChevronDown,
   Cloud,
   Compass,
@@ -119,6 +120,7 @@ interface NavbarProps {
   onOpenUrl: () => void;
   onOpenDevices?: () => void;
   onNavigateAdmin?: () => void;
+  onNavigateDocs?: () => void;
   onLogout: () => void;
 }
 
@@ -135,6 +137,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   onOpenUrl,
   onOpenDevices,
   onNavigateAdmin,
+  onNavigateDocs,
   onLogout,
 }) => {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -419,6 +422,19 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         <span>Admin Studio</span>
                       </button>
                     )}
+                    {onNavigateDocs && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onNavigateDocs();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.07] flex items-center gap-2.5 text-xs font-medium text-zinc-200 hover:text-white transition"
+                      >
+                        <BookOpen className="w-3.5 h-3.5 text-sky-400" />
+                        <span>Docs &amp; API</span>
+                      </button>
+                    )}
                     {authRequired && (
                       <button
                         type="button"
@@ -562,6 +578,20 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               >
                 <SlidersHorizontal className="w-4 h-4 text-violet-400" />
                 <span>Admin Studio</span>
+              </button>
+            )}
+
+            {onNavigateDocs && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAccountOpen(false);
+                  onNavigateDocs();
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <BookOpen className="w-4 h-4 text-sky-400" />
+                <span>Docs &amp; API</span>
               </button>
             )}
 

@@ -2,7 +2,7 @@
 export function getInjectedAdblockJs(): string {
   return `  if (ADBLOCK_ENABLED || STRICT_POPUP_LOCK) {
     // 1. Block ALL script-triggered window.open popups/popunders (even same-domain /out/ play-button hijacks).
-    // Non-ad URLs trigger our non-intrusive bottom toast ("Popup blocked · Block / Allow") instead of hijacking tabs.
+    // Non-ad URLs trigger our ask-before-opening bottom prompt ("Open popup? · Block / Open / New Tab").
     window.open = function(u) {
       try {
         if (!u) {
@@ -20,6 +20,91 @@ export function getInjectedAdblockJs(): string {
       }
       return null;
     };
+
+    var __ccSearchRoots = {
+      'duckduckgo.com': 1, 'yandex.com': 1, 'yandex.ru': 1,
+      'bing.com': 1, 'google.com': 1, 'startpage.com': 1, 'brave.com': 1
+    };
+    function __ccRootDomain(u) {
+      var h = hostOf(u);
+      if (!h) return '';
+      var parts = h.split('.');
+      return parts.length <= 2 ? h : parts.slice(-2).join('.');
+    }
+    function __ccIsCrossOriginPopup(abs) {
+      var curRoot = __ccRootDomain(location.href);
+      var dstRoot = __ccRootDomain(abs);
+      if (!curRoot || !dstRoot || curRoot === dstRoot) return false;
+      if (__ccSearchRoots[curRoot]) return false;
+      return true;
+    }
+
+    // 1b. Intercept target="_blank" / synthetic popunder links & cross-domain redirects BEFORE navigation,
+    // asking the user cleanly instead of auto-opening popups.
+    try {
+      document.addEventListener('click', function(ev) {
+        try {
+          var el = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+          if (!el) return;
+          var href = el.getAttribute('href') || '';
+          if (!href || href.charAt(0) === '#' || /^javascript:/i.test(href)) return;
+          var abs = new URL(href, location.href).href;
+          if (!/^https?:/i.test(abs)) return;
+          var tgt = String(el.getAttribute('target') || '').trim().toLowerCase();
+          var wantsNewWindow = tgt === '_blank' || tgt === '_new' || tgt === 'blank';
+          var isCross = __ccIsCrossOriginPopup(abs);
+          if (ADBLOCK_ENABLED && isAdUrl(abs)) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            post({ type: 'BLOCKED', url: abs });
+            return;
+          }
+          if (wantsNewWindow || (STRICT_POPUP_LOCK && isCross)) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            post({ type: 'BLOCKED_REDIRECT', url: abs });
+          }
+        } catch (e) {}
+      }, true);
+
+      var origAnchorClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function() {
+        try {
+          var href = this.getAttribute && (this.getAttribute('href') || this.href || '');
+          var tgt = String((this.getAttribute && this.getAttribute('target')) || this.target || '').trim().toLowerCase();
+          if (href && /^https?:/i.test(new URL(href, location.href).href)) {
+            var abs = new URL(href, location.href).href;
+            if (ADBLOCK_ENABLED && isAdUrl(abs)) {
+              post({ type: 'BLOCKED', url: abs });
+              return;
+            }
+            if (tgt === '_blank' || tgt === '_new' || tgt === 'blank' || (STRICT_POPUP_LOCK && __ccIsCrossOriginPopup(abs))) {
+              post({ type: 'BLOCKED_REDIRECT', url: abs });
+              return;
+            }
+          }
+        } catch (e) {}
+        return origAnchorClick.apply(this, arguments);
+      };
+
+      var origFormSubmit = HTMLFormElement.prototype.submit;
+      HTMLFormElement.prototype.submit = function() {
+        try {
+          var tgt = String((this.getAttribute && this.getAttribute('target')) || this.target || '').trim().toLowerCase();
+          var act = (this.getAttribute && this.getAttribute('action')) || this.action || location.href;
+          var abs = new URL(String(act), location.href).href;
+          if (ADBLOCK_ENABLED && isAdUrl(abs)) {
+            post({ type: 'BLOCKED', url: abs });
+            return;
+          }
+          if (tgt === '_blank' || tgt === '_new' || tgt === 'blank') {
+            post({ type: 'BLOCKED_REDIRECT', url: abs });
+            return;
+          }
+        } catch (e) {}
+        return origFormSubmit.apply(this, arguments);
+      };
+    } catch (e) {}
   }
 
   if (ADBLOCK_ENABLED) {

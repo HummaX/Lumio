@@ -250,6 +250,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
         {blockedRedirect && (
           <BlockedRedirectToast
             host={blockedRedirect.host}
+            url={blockedRedirect.url}
             hasMediaFab={media.rankedSniffed.length > 0}
             onBlock={() => {
               const host = blockedRedirect.host;
@@ -263,10 +264,16 @@ export const BrowserScreen = React.memo(function BrowserScreen({
                 onNotify(`Blocked ${host}`);
               }
             }}
+            onOpenNewTab={() => {
+              const t = blockedRedirect.url;
+              setBlockedRedirect(null);
+              allowOnceUrlRef.current = { url: t, expiresAt: Date.now() + 6000 };
+              nav.openNewTab(t, Boolean(activeTab?.isPrivate));
+            }}
             onAllow={() => {
               const t = blockedRedirect.url;
               setBlockedRedirect(null);
-              allowOnceUrlRef.current = { url: t, expiresAt: Date.now() + 5000 };
+              allowOnceUrlRef.current = { url: t, expiresAt: Date.now() + 6000 };
               if (activeTab) nav.navigateTab(activeTab.id, t);
             }}
             onDismiss={() => setBlockedRedirect(null)}

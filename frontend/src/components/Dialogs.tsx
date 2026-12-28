@@ -11,42 +11,69 @@ export const ToastContainer: React.FC<{
   toasts: ToastMessage[];
   onDismiss: (id: string) => void;
 }> = ({ toasts, onDismiss }) => {
+  if (toasts.length === 0) return null;
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-[95] flex flex-col items-center gap-2 w-full max-w-sm px-4 pointer-events-none"
+      className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 sm:right-6 z-[95] flex flex-col-reverse items-end gap-2.5 w-[calc(100vw-2rem)] sm:w-[360px] max-w-sm pointer-events-none"
     >
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={`dc-modal-panel dc-on-dark relative overflow-hidden pointer-events-auto flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-2xl border text-xs font-medium shadow-2xl backdrop-blur-2xl w-full ${
-            t.type === 'error'
-              ? 'border-rose-400/45 bg-[#121416]/96 text-rose-100'
-              : t.type === 'success'
-              ? 'border-emerald-400/40 bg-[#121416]/96 text-emerald-50'
-              : 'border-sky-400/35 bg-[#121416]/96 text-zinc-100'
-          }`}
-        >
-            <div className="flex items-center gap-2.5 min-w-0">
+      {toasts.map((t) => {
+        const isErr = t.type === 'error';
+        const isOk = t.type === 'success';
+        const label = isErr ? 'Error' : isOk ? 'Success' : 'Notice';
+        return (
+          <div
+            key={t.id}
+            className={`dc-toast-card dc-toast-enter relative overflow-hidden pointer-events-auto flex items-start justify-between gap-3 pl-4 pr-3 py-3 rounded-2xl border text-xs shadow-2xl backdrop-blur-2xl w-full ${
+              isErr
+                ? 'border-rose-400/45'
+                : isOk
+                ? 'border-emerald-400/40'
+                : 'border-sky-400/35'
+            }`}
+          >
+            {/* Left vertical status accent stripe */}
+            <span
+              aria-hidden="true"
+              className={`absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-r-full ${
+                isErr
+                  ? 'bg-gradient-to-b from-rose-400 to-orange-400'
+                  : isOk
+                  ? 'bg-gradient-to-b from-emerald-400 to-cyan-400'
+                  : 'bg-gradient-to-b from-sky-400 to-violet-400'
+              }`}
+            />
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
               <span
-                className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 ${
-                  t.type === 'error'
-                    ? 'bg-rose-500/20 border-rose-400/40 text-rose-300'
-                    : t.type === 'success'
-                    ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300'
-                    : 'bg-sky-500/20 border-sky-400/40 text-sky-300'
+                className={`w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
+                  isErr
+                    ? 'bg-rose-500/18 border-rose-400/40 text-rose-400'
+                    : isOk
+                    ? 'bg-emerald-500/18 border-emerald-400/40 text-emerald-400'
+                    : 'bg-sky-500/18 border-sky-400/40 text-sky-400'
                 }`}
               >
-                {t.type === 'error' ? (
+                {isErr ? (
                   <AlertCircle className="w-3.5 h-3.5" />
-                ) : t.type === 'success' ? (
+                ) : isOk ? (
                   <CheckCircle2 className="w-3.5 h-3.5" />
                 ) : (
                   <Info className="w-3.5 h-3.5" />
                 )}
               </span>
-              <span className="leading-snug line-clamp-2 break-words">{t.message}</span>
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p
+                  className={`text-[10px] font-mono font-bold uppercase tracking-wider ${
+                    isErr ? 'text-rose-400' : isOk ? 'text-emerald-400' : 'text-sky-400'
+                  }`}
+                >
+                  {label}
+                </p>
+                <p className="dc-toast-text text-[12px] font-medium leading-snug line-clamp-3 break-words">
+                  {t.message}
+                </p>
+              </div>
             </div>
             <button
               type="button"
@@ -59,15 +86,16 @@ export const ToastContainer: React.FC<{
             <div
               aria-hidden="true"
               className={`dc-toast-timer absolute bottom-0 inset-x-0 h-[2.5px] ${
-                t.type === 'error'
+                isErr
                   ? 'bg-gradient-to-r from-rose-400 to-orange-400'
-                  : t.type === 'success'
+                  : isOk
                   ? 'bg-gradient-to-r from-emerald-400 to-cyan-400'
                   : 'bg-gradient-to-r from-sky-400 to-violet-400'
               }`}
             />
-        </div>
-      ))}
+          </div>
+        );
+      })}
     </div>
   );
 };

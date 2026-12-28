@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   FlatList,
   Pressable,
   RefreshControl,
@@ -49,6 +51,83 @@ function formatRelTime(iso: string): string {
   return `${Math.floor(diffSec / 86400)}d ago`;
 }
 
+const NotificationCardRow: React.FC<{
+  item: ServerNotificationItem;
+  fadeOrderIndex: number;
+  renderIcon: (kind: string) => React.ReactNode;
+  onPress: () => void;
+}> = React.memo(({ item, fadeOrderIndex, renderIcon, onPress }) => {
+  const shouldFadeOut = fadeOrderIndex >= 0;
+  const unreadGlow = useRef(new Animated.Value(shouldFadeOut || !item.read ? 1 : 0)).current;
+
+  useEffect(() => {
+    if (shouldFadeOut) {
+      unreadGlow.setValue(1);
+      const anim = Animated.timing(unreadGlow, {
+        toValue: 0,
+        duration: 760,
+        delay: 360 + Math.min(fadeOrderIndex, 18) * 300,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      });
+      anim.start();
+      return () => anim.stop();
+    }
+    unreadGlow.setValue(item.read ? 0 : 1);
+  }, [shouldFadeOut, fadeOrderIndex, item.read, unreadGlow]);
+
+  return (
+    <TouchableOpacity activeOpacity={0.85} onPress={onPress} style={s.card}>
+      {/* Animated unread wash + left accent bar that smoothly fades out one-by-one as seen */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFillObject,
+          s.cardUnreadOverlay,
+          { opacity: unreadGlow },
+        ]}
+      />
+      <Animated.View
+        pointerEvents="none"
+        style={[s.cardUnreadBar, { opacity: unreadGlow }]}
+      />
+
+      <View style={s.cardIcon}>{renderIcon(item.kind)}</View>
+      <View style={{ flex: 1, gap: 3 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+            <Animated.View
+              style={[
+                s.unreadDot,
+                {
+                  opacity: unreadGlow,
+                  transform: [
+                    {
+                      scale: unreadGlow.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0.3, 1],
+                      }),
+                    },
+                  ],
+                },
+              ]}
+            />
+            <Text numberOfLines={1} style={s.cardTitle}>{item.title}</Text>
+            {item.is_hidden && (
+              <View style={s.vaultBadge}>
+                <Lock size={9} color="#ddd6fe" />
+                <Text style={s.vaultBadgeText}>VAULT</Text>
+              </View>
+            )}
+          </View>
+          <Text style={s.timeText}>{formatRelTime(item.created_at)}</Text>
+        </View>
+        <Text style={s.cardMsg}>{item.message}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
 export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> = ({
   visible,
   includeHidden,
@@ -58,7 +137,7 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
 }) => {
   const insets = useAndroidSafeInsets();
   const [items, setItems] = useState<ServerNotificationItem[]>([]);
-  const [justSeenIds, setJustSeenIds] = useState<Set<string>>(new Set());
+  const [justSeenOrder, setJustSeenOrder] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -73,12 +152,20 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
         const list = res.notifications || [];
         const serverUnread = Number(res.unread_count || 0);
         if (markSeen && (serverUnread > 0 || list.some((x) => !x.read))) {
-          setJustSeenIds(new Set(list.filter((x) => !x.read).map((x) => x.id)));
+          const orderMap: Record<string, number> = {};
+          let idx = 0;
+          for (const x of list) {
+            if (!x.read) {
+              orderMap[x.id] = idx;
+              idx += 1;
+            }
+          }
+          setJustSeenOrder(orderMap);
           setItems(list.map((x) => ({ ...x, read: true })));
           onUnreadChange?.(0);
           api.markServerNotificationsRead(undefined, includeHidden).catch(() => {});
         } else {
-          setJustSeenIds(new Set());
+          setJustSeenOrder({});
           setItems(list);
           onUnreadChange?.(serverUnread);
         }
@@ -96,7 +183,7 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
     if (visible) {
       load(false, true);
     } else {
-      setJustSeenIds(new Set());
+      setJustSeenOrder({});
     }
   }, [visible, notificationsVersion, load]);
 
@@ -121,6 +208,7 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
             try {
               await api.clearServerNotifications(includeHidden);
               setItems([]);
+              setJustSeenOrder({});
               onUnreadChange?.(0);
             } catch (err: unknown) {
               setErrorMsg(err instanceof Error ? err.message : 'Could not clear notifications');
@@ -131,12 +219,12 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
     );
   };
 
-  const renderIcon = (kind: string) => {
+  const renderIcon = useCallback((kind: string) => {
     if (kind.includes('failed')) return <AlertTriangle size={15} color="#f87171" />;
     if (kind.includes('subtitle')) return <Captions size={15} color="#a78bfa" />;
     if (kind.includes('upload')) return <CloudUpload size={15} color="#38bdf8" />;
     return <Download size={15} color="#34d399" />;
-  };
+  }, []);
 
   const unread = items.filter((x) => !x.read).length;
 
@@ -218,8 +306,10 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
                 </View>
               }
               renderItem={({ item }) => (
-                <TouchableOpacity
-                  activeOpacity={0.85}
+                <NotificationCardRow
+                  item={item}
+                  fadeOrderIndex={Object.prototype.hasOwnProperty.call(justSeenOrder, item.id) ? justSeenOrder[item.id] : -1}
+                  renderIcon={renderIcon}
                   onPress={() => {
                     if (!item.read) {
                       setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, read: true } : x)));
@@ -227,25 +317,7 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
                       api.markServerNotificationsRead([item.id], includeHidden).catch(() => {});
                     }
                   }}
-                  style={[s.card, (!item.read || justSeenIds.has(item.id)) && s.cardUnread]}
-                >
-                  <View style={s.cardIcon}>{renderIcon(item.kind)}</View>
-                  <View style={{ flex: 1, gap: 3 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1 }}>
-                        <Text numberOfLines={1} style={s.cardTitle}>{item.title}</Text>
-                        {item.is_hidden && (
-                          <View style={s.vaultBadge}>
-                            <Lock size={9} color="#ddd6fe" />
-                            <Text style={s.vaultBadgeText}>VAULT</Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text style={s.timeText}>{formatRelTime(item.created_at)}</Text>
-                    </View>
-                    <Text style={s.cardMsg}>{item.message}</Text>
-                  </View>
-                </TouchableOpacity>
+                />
               )}
             />
           )}
@@ -256,66 +328,112 @@ export const ServerNotificationsModal: React.FC<ServerNotificationsModalProps> =
 };
 
 const s = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'flex-end' },
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    justifyContent: 'flex-end',
+  },
   sheet: {
-    backgroundColor: MIDNIGHT.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    backgroundColor: MIDNIGHT.bg,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
     borderTopWidth: 1,
-    borderColor: 'rgba(167,139,250,0.28)',
+    borderColor: 'rgba(167,139,250,0.32)',
     paddingHorizontal: 16,
     paddingTop: 10,
   },
   handle: {
     alignSelf: 'center',
-    width: 38,
+    width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(255,255,255,0.2)',
     marginBottom: 12,
   },
-  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 14,
+  },
   iconCircle: {
     width: 34,
     height: 34,
     borderRadius: 12,
     backgroundColor: 'rgba(139,92,246,0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.38)',
+    borderColor: 'rgba(167,139,250,0.42)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  eyebrow: { color: '#a78bfa', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.1 },
-  title: { color: '#f8fafc', fontSize: 16, fontFamily: FONTS.extrabold },
+  eyebrow: { color: '#a78bfa', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 1.4 },
+  title: { color: '#f8fafc', fontSize: 18, fontFamily: FONTS.extrabold, letterSpacing: -0.3 },
   actionBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: MIDNIGHT.surface,
+    borderWidth: 1,
+    borderColor: MIDNIGHT.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  emptyBox: { alignItems: 'center', justifyContent: 'center', paddingVertical: 36, paddingHorizontal: 16, gap: 8 },
-  emptyTitle: { color: '#e2e8f0', fontSize: 14, fontFamily: FONTS.bold },
-  emptySub: { color: '#94a3b8', fontSize: 12, textAlign: 'center', lineHeight: 17 },
+  emptyBox: {
+    paddingVertical: 36,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyTitle: { color: '#f8fafc', fontSize: 14, fontFamily: FONTS.bold },
+  emptySub: { color: '#94a3b8', fontSize: 12, textAlign: 'center', lineHeight: 18 },
   card: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 10,
     padding: 12,
-    borderRadius: 14,
-    backgroundColor: '#0c0e11',
+    borderRadius: 16,
+    backgroundColor: MIDNIGHT.surface,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.09)',
+    overflow: 'hidden',
+    position: 'relative',
   },
-  cardUnread: {
-    backgroundColor: 'rgba(139,92,246,0.09)',
-    borderColor: 'rgba(167,139,250,0.35)',
+  cardUnreadOverlay: {
+    backgroundColor: 'rgba(139,92,246,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.42)',
+    borderRadius: 16,
   },
-  cardIcon: { marginTop: 2 },
-  cardTitle: { color: '#f8fafc', fontSize: 13, fontFamily: FONTS.bold, flexShrink: 1 },
-  cardMsg: { color: '#cbd5e1', fontSize: 12, lineHeight: 17 },
-  timeText: { color: '#64748b', fontSize: 10.5 },
+  cardUnreadBar: {
+    position: 'absolute',
+    left: 0,
+    top: 8,
+    bottom: 8,
+    width: 3,
+    borderTopRightRadius: 3,
+    borderBottomRightRadius: 3,
+    backgroundColor: '#a78bfa',
+  },
+  unreadDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.5,
+    backgroundColor: '#c084fc',
+  },
+  cardIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  cardTitle: { color: '#f8fafc', fontSize: 12.5, fontFamily: FONTS.bold, flexShrink: 1 },
+  cardMsg: { color: '#cbd5e1', fontSize: 11.5, lineHeight: 16.5 },
+  timeText: { color: '#64748b', fontSize: 10, fontFamily: FONTS.medium },
   vaultBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -325,7 +443,7 @@ const s = StyleSheet.create({
     borderRadius: 5,
     backgroundColor: 'rgba(139,92,246,0.22)',
     borderWidth: 1,
-    borderColor: 'rgba(167,139,250,0.4)',
+    borderColor: 'rgba(167,139,250,0.42)',
   },
   vaultBadgeText: { color: '#e9d5ff', fontSize: 8.5, fontFamily: FONTS.extrabold },
 });

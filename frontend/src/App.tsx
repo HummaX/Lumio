@@ -1787,13 +1787,13 @@ const AppContent: React.FC<AppContentProps> = ({
                     onUploadToDrive={handleUploadToDrive}
                     onDelete={handleDeleteVideo}
                   />
-                  <div className="flex items-center gap-1 pt-0.5">
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.03] border border-white/[0.07]">
                     {canDrive && v.source !== 'GDRIVE' ? (
                       <button
                         type="button"
                         onClick={() => handleUploadToDrive(v.video_id, formatDisplayTitle(v.title))}
                         title="Back up to Google Drive"
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-sky-500/12 hover:bg-sky-500/24 border border-sky-400/25 text-[11px] font-semibold text-sky-200 transition"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg hover:bg-sky-500/20 text-[11px] font-semibold text-sky-300 transition"
                       >
                         <CloudUpload className="w-3.5 h-3.5 shrink-0" />
                         <span className="truncate">Drive</span>
@@ -1803,7 +1803,7 @@ const AppContent: React.FC<AppContentProps> = ({
                         type="button"
                         onClick={() => handleUploadToDrive(v.video_id, formatDisplayTitle(v.title))}
                         title="Backed up on Google Drive — click to verify live or re-upload if deleted"
-                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-emerald-500/10 hover:bg-sky-500/20 border border-emerald-400/25 hover:border-sky-400/35 text-[11px] font-semibold text-emerald-300 hover:text-sky-200 transition"
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg bg-emerald-500/12 hover:bg-sky-500/20 text-[11px] font-semibold text-emerald-300 hover:text-sky-200 transition"
                       >
                         <Check className="w-3 h-3 shrink-0" />
                         <span className="truncate">Synced</span>
@@ -1814,10 +1814,10 @@ const AppContent: React.FC<AppContentProps> = ({
                       onClick={() => setVaultSubtitleVideo(v)}
                       title={v.has_subtitles ? 'Manage / Regenerate Subtitles' : 'Generate AI Subtitles'}
                       aria-label="Generate Subtitles"
-                      className={`p-1.5 rounded-xl border transition shrink-0 ${
+                      className={`p-1.5 rounded-lg transition shrink-0 ${
                         v.has_subtitles
-                          ? 'bg-violet-500/25 hover:bg-violet-500/35 border-violet-400/50 text-violet-200'
-                          : 'bg-white/[0.04] hover:bg-violet-500/20 border-white/10 hover:border-violet-400/40 text-zinc-300 hover:text-violet-200'
+                          ? 'bg-violet-500/25 hover:bg-violet-500/35 text-violet-200'
+                          : 'hover:bg-violet-500/20 text-zinc-300 hover:text-violet-200'
                       }`}
                     >
                       <Captions className="w-3.5 h-3.5" />
@@ -1826,7 +1826,7 @@ const AppContent: React.FC<AppContentProps> = ({
                       type="button"
                       onClick={() => handleToggleVaultVisibility(v.video_id, false)}
                       title="Move to Main Library"
-                      className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/22 border border-emerald-400/25 text-[11px] font-semibold text-emerald-300 transition truncate"
+                      className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2 rounded-lg hover:bg-emerald-500/18 text-[11px] font-semibold text-emerald-300 transition truncate"
                     >
                       <Globe className="w-3 h-3 shrink-0" />
                       <span className="truncate">Main</span>
@@ -1836,7 +1836,7 @@ const AppContent: React.FC<AppContentProps> = ({
                       onClick={() => handleDeleteVideo(v.video_id, formatDisplayTitle(v.title))}
                       title="Delete from Vault"
                       aria-label="Delete from Vault"
-                      className="p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 border border-rose-400/25 text-rose-300 transition shrink-0"
+                      className="p-1.5 rounded-lg hover:bg-rose-500/22 text-rose-300 transition shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

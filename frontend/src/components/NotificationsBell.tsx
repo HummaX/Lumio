@@ -35,6 +35,37 @@ export const NotificationsBell: React.FC = React.memo(() => {
   const [justSeenIds, setJustSeenIds] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const fadeTimersRef = useRef<number[]>([]);
+
+  const clearFadeTimers = useCallback(() => {
+    fadeTimersRef.current.forEach((t) => window.clearTimeout(t));
+    fadeTimersRef.current = [];
+  }, []);
+
+  useEffect(() => () => clearFadeTimers(), [clearFadeTimers]);
+
+  const scheduleStaggeredSeenFade = useCallback(
+    (ids: string[]) => {
+      clearFadeTimers();
+      if (ids.length === 0) {
+        setJustSeenIds(new Set());
+        return;
+      }
+      setJustSeenIds(new Set(ids));
+      ids.slice(0, 20).forEach((id, idx) => {
+        const timer = window.setTimeout(() => {
+          setJustSeenIds((prev) => {
+            if (!prev.has(id)) return prev;
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        }, 420 + idx * 320);
+        fadeTimersRef.current.push(timer);
+      });
+    },
+    [clearFadeTimers]
+  );
 
   const loadNotifications = useCallback(
     async (markSeenOnLoad = false) => {
@@ -47,11 +78,12 @@ export const NotificationsBell: React.FC = React.memo(() => {
         if (markSeenOnLoad) {
           const freshlyUnread = list.filter((n) => !n.read).map((n) => n.id);
           if (freshlyUnread.length > 0 || serverUnread > 0) {
-            setJustSeenIds(new Set(freshlyUnread));
+            scheduleStaggeredSeenFade(freshlyUnread);
             setItems(list.map((n) => ({ ...n, read: true })));
             setUnreadCount(0);
             api.markServerNotificationsRead(undefined, includeHidden).catch(() => {});
           } else {
+            clearFadeTimers();
             setJustSeenIds(new Set());
             setItems(list);
             setUnreadCount(0);
@@ -66,7 +98,7 @@ export const NotificationsBell: React.FC = React.memo(() => {
         setLoading(false);
       }
     },
-    [includeHidden]
+    [includeHidden, scheduleStaggeredSeenFade, clearFadeTimers]
   );
 
   // Initial load + instant real-time refresh whenever backend SSE bumps notifications_version
@@ -225,14 +257,26 @@ export const NotificationsBell: React.FC = React.memo(() => {
                       api.markServerNotificationsRead([n.id], includeHidden).catch(() => {});
                     }
                   }}
-                  className={`w-full px-3.5 py-2.5 text-left hover:bg-white/[0.04] transition flex items-start gap-2.5 ${
-                    isNew ? 'bg-violet-400/[0.08]' : 'opacity-80'
+                  className={`relative w-full px-3.5 py-2.5 text-left hover:bg-white/[0.04] transition-all duration-700 ease-out flex items-start gap-2.5 ${
+                    isNew ? 'bg-violet-500/[0.12]' : 'opacity-80'
                   }`}
                 >
+                  <span
+                    aria-hidden="true"
+                    className={`absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-violet-400 transition-opacity duration-700 ease-out ${
+                      isNew ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
                   <div className="mt-0.5">{iconForKind(n.kind)}</div>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          aria-hidden="true"
+                          className={`w-1.5 h-1.5 rounded-full bg-violet-400 shrink-0 transition-all duration-700 ease-out ${
+                            isNew ? 'opacity-100 scale-100' : 'opacity-0 scale-0 w-0'
+                          }`}
+                        />
                         <span className="text-xs font-semibold text-white truncate">{n.title}</span>
                         {n.is_hidden && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-[9px] font-mono font-bold text-violet-200 shrink-0">

@@ -35,13 +35,20 @@ export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
           <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-sky-500/20 via-violet-500/20 to-emerald-500/15 border border-sky-400/35 flex items-center justify-center shrink-0">
             <Activity className="w-4 h-4 text-sky-400" />
           </span>
-          <h2 className="text-sm font-bold text-white">📊 Playback Health &amp; User Storage Quotas</h2>
-          {analytics.persisted && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-mono font-semibold text-emerald-300">
-              <Database className="w-2.5 h-2.5" />
-              <span>Persisted</span>
-            </span>
-          )}
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-bold text-white">📊 Playback Health &amp; User Storage Quotas</h2>
+              {analytics.persisted && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[10px] font-mono font-semibold text-emerald-300">
+                  <Database className="w-2.5 h-2.5" />
+                  <span>Persisted</span>
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-zinc-400 mt-0.5">
+              Non-admin streaming latency, genuine mid-playback stalls, live Go-Streamer load &amp; per-user storage limits
+            </p>
+          </div>
         </div>
         <div className="flex items-center gap-2">
           {onChangeWindowDays && (
@@ -202,6 +209,11 @@ export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
                   {ev.error_message && (
                     <span className="text-rose-300 truncate max-w-[110px]" title={ev.error_message}>
                       err
+                    </span>
+                  )}
+                  {ev.timestamp && (
+                    <span className="text-zinc-500 text-[10px]" title={ev.timestamp}>
+                      {ev.timestamp.slice(5, 16).replace('T', ' ')}
                     </span>
                   )}
                 </div>

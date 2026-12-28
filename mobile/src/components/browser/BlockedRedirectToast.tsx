@@ -1,33 +1,47 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ban, ExternalLink, ShieldCheck, X } from 'lucide-react-native';
+import { Ban, ExternalLink, PlusSquare, ShieldAlert, X } from 'lucide-react-native';
 
 interface BlockedRedirectToastProps {
   host: string;
+  url?: string;
   hasMediaFab: boolean;
   onBlock: () => void;
   onAllow: () => void;
+  onOpenNewTab?: () => void;
   onDismiss: () => void;
 }
 
 export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
   host,
+  url,
   hasMediaFab,
   onBlock,
   onAllow,
+  onOpenNewTab,
   onDismiss,
 }) => {
   const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(12)).current;
+  const translateY = useRef(new Animated.Value(16)).current;
 
   useEffect(() => {
     opacity.setValue(0);
-    translateY.setValue(12);
+    translateY.setValue(16);
     Animated.parallel([
-      Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }),
-      Animated.spring(translateY, { toValue: 0, tension: 170, friction: 15, useNativeDriver: true }),
+      Animated.timing(opacity, { toValue: 1, duration: 200, useNativeDriver: true }),
+      Animated.spring(translateY, { toValue: 0, tension: 165, friction: 15, useNativeDriver: true }),
     ]).start();
-  }, [host, opacity, translateY]);
+  }, [host, url, opacity, translateY]);
+
+  const cleanPath = (() => {
+    if (!url) return '';
+    try {
+      const parsed = new URL(url);
+      return parsed.pathname && parsed.pathname !== '/' ? parsed.pathname : '';
+    } catch {
+      return '';
+    }
+  })();
 
   return (
     <Animated.View
@@ -38,26 +52,38 @@ export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
       ]}
     >
       <View style={styles.card}>
-        <View style={styles.iconCircle}>
-          <ShieldCheck size={16} color="#e5e7eb" />
+        <View style={styles.topRow}>
+          <View style={styles.iconCircle}>
+            <ShieldAlert size={16} color="#fbbf24" />
+          </View>
+          <View style={styles.textCol}>
+            <Text style={styles.eyebrow}>OPEN POPUP?</Text>
+            <Text style={styles.host} numberOfLines={1}>
+              {host}
+              {cleanPath ? <Text style={styles.pathText}>{cleanPath}</Text> : null}
+            </Text>
+          </View>
+          <TouchableOpacity onPress={onDismiss} style={styles.closeBtn} hitSlop={8} accessibilityLabel="Dismiss">
+            <X size={14} color="#94a3b8" />
+          </TouchableOpacity>
         </View>
-        <View style={styles.textCol}>
-          <Text style={styles.eyebrow}>POPUP BLOCKED</Text>
-          <Text style={styles.host} numberOfLines={1}>
-            {host}
-          </Text>
+
+        <View style={styles.actionsRow}>
+          <TouchableOpacity onPress={onBlock} style={styles.blockBtn} activeOpacity={0.8} accessibilityLabel={`Block ${host}`}>
+            <Ban size={11.5} color="#fecaca" />
+            <Text style={styles.blockText}>Block</Text>
+          </TouchableOpacity>
+          {onOpenNewTab ? (
+            <TouchableOpacity onPress={onOpenNewTab} style={styles.newTabBtn} activeOpacity={0.8} accessibilityLabel={`Open ${host} in new tab`}>
+              <PlusSquare size={11.5} color="#ddd6fe" />
+              <Text style={styles.newTabText}>New Tab</Text>
+            </TouchableOpacity>
+          ) : null}
+          <TouchableOpacity onPress={onAllow} style={styles.allowBtn} activeOpacity={0.8} accessibilityLabel={`Allow ${host}`}>
+            <ExternalLink size={11.5} color="#090a0c" />
+            <Text style={styles.allowText}>Open</Text>
+          </TouchableOpacity>
         </View>
-        <TouchableOpacity onPress={onBlock} style={styles.blockBtn} activeOpacity={0.8} accessibilityLabel={`Block ${host}`}>
-          <Ban size={11} color="#fecaca" />
-          <Text style={styles.blockText}>Block</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onAllow} style={styles.allowBtn} activeOpacity={0.8} accessibilityLabel={`Allow ${host}`}>
-          <ExternalLink size={11} color="#e0f2fe" />
-          <Text style={styles.allowText}>Allow</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onDismiss} style={styles.closeBtn} hitSlop={8} accessibilityLabel="Dismiss">
-          <X size={13} color="#a1a1aa" />
-        </TouchableOpacity>
       </View>
     </Animated.View>
   );
@@ -75,29 +101,31 @@ const styles = StyleSheet.create({
     right: 64,
   },
   card: {
+    gap: 9,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: 'rgba(13, 16, 26, 0.97)',
+    borderWidth: 1,
+    borderColor: 'rgba(251, 191, 36, 0.38)',
+    shadowColor: '#000',
+    shadowOpacity: 0.56,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 11,
+  },
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingVertical: 9,
-    paddingLeft: 10,
-    paddingRight: 9,
-    borderRadius: 16,
-    backgroundColor: 'rgba(11, 17, 36, 0.96)',
-    borderWidth: 1,
-    borderColor: 'rgba(229,231,235, 0.38)',
-    shadowColor: '#000',
-    shadowOpacity: 0.48,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 9,
   },
   iconCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: 'rgba(229,231,235, 0.16)',
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    backgroundColor: 'rgba(251, 191, 36, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(229,231,235, 0.36)',
+    borderColor: 'rgba(251, 191, 36, 0.34)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -107,52 +135,78 @@ const styles = StyleSheet.create({
     gap: 1,
   },
   eyebrow: {
-    color: '#e5e7eb',
+    color: '#fcd34d',
     fontSize: 9.5,
     fontWeight: '800',
-    letterSpacing: 0.7,
+    letterSpacing: 0.9,
   },
   host: {
-    color: '#fafafa',
+    color: '#f8fafc',
     fontSize: 12.5,
     fontWeight: '700',
   },
-  blockBtn: {
+  pathText: {
+    color: '#94a3b8',
+    fontWeight: '500',
+  },
+  actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: 'rgba(239, 68, 68, 0.22)',
+    gap: 7,
+  },
+  blockBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    borderRadius: 11,
+    backgroundColor: 'rgba(239, 68, 68, 0.18)',
     borderWidth: 1,
-    borderColor: 'rgba(248, 113, 113, 0.45)',
+    borderColor: 'rgba(248, 113, 113, 0.42)',
   },
   blockText: {
     color: '#fecaca',
-    fontSize: 11,
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  newTabBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    borderRadius: 11,
+    backgroundColor: 'rgba(139, 92, 246, 0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(167, 139, 250, 0.42)',
+  },
+  newTabText: {
+    color: '#ede9fe',
+    fontSize: 11.5,
     fontWeight: '800',
   },
   allowBtn: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 10,
-    backgroundColor: 'rgba(229,231,235, 0.2)',
-    borderWidth: 1,
-    borderColor: 'rgba(229,231,235, 0.42)',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 7,
+    borderRadius: 11,
+    backgroundColor: '#38bdf8',
   },
   allowText: {
-    color: '#e0f2fe',
-    fontSize: 11,
+    color: '#090a0c',
+    fontSize: 11.5,
     fontWeight: '800',
   },
   closeBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     backgroundColor: 'rgba(255,255,255,0.06)',
     alignItems: 'center',
     justifyContent: 'center',

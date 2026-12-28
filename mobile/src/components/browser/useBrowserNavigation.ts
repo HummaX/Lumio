@@ -65,7 +65,7 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
   const showBlockedRedirectBanner = useCallback((url: string) => {
     if (p.redirectBannerTimerRef.current) clearTimeout(p.redirectBannerTimerRef.current);
     p.setBlockedRedirect({ url, host: getHostLabel(url) || url });
-    p.redirectBannerTimerRef.current = setTimeout(() => p.setBlockedRedirect(null), 6500);
+    p.redirectBannerTimerRef.current = setTimeout(() => p.setBlockedRedirect(null), 9500);
   }, []);
 
   const navigateTab = useCallback(

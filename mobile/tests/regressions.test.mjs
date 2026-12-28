@@ -218,6 +218,11 @@ test('Regression: Vault modal renders visible feedback for bulk actions and Serv
 
   const notifs = readMobileFile('src/components/ServerNotificationsModal.tsx');
   assert.match(notifs, /markServerNotificationsRead|mark.*Read|seen/i, 'ServerNotificationsModal must auto-mark notifications as read when opened');
+  assert.match(notifs, /Animated\.timing\(unreadGlow/, 'ServerNotificationsModal must animate unread notifications fading to seen one by one');
+
+  const adblockScript = readMobileFile('src/services/adblock/injectedAdblockJs.ts');
+  assert.match(adblockScript, /HTMLAnchorElement\.prototype\.click/, 'Browser popup guard must intercept synthetic anchor.click() popups and ask before opening');
+  assert.match(adblockScript, /HTMLFormElement\.prototype\.submit/, 'Browser popup guard must intercept target=_blank form submits');
 });
 
 test('Regression: downloadManager only bundles offline transcripts on completed downloads (including native)', () => {

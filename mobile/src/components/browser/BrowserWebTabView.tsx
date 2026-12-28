@@ -161,7 +161,9 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
             incrementBlocked(tab.id);
             return false;
           }
-          const isIntentional = Date.now() - lastIntentionalNavRef.current < 4000;
+          const isIntentional =
+            Date.now() - lastIntentionalNavRef.current < 1600 ||
+            isNewTabUrl(tab.url);
           const isTopFrame = req.isTopFrame !== false;
           if (
             isTopFrame &&

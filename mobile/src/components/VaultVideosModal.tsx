@@ -5,6 +5,7 @@ import {
   Animated,
   FlatList,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -53,7 +54,7 @@ const CARD_TOP_SCRIM_STYLE = { bottom: '68%' } as const;
 const CARD_BOTTOM_SCRIM = ['rgba(6, 8, 14, 0)', 'rgba(6, 8, 14, 0.68)', 'rgba(6, 8, 14, 0.96)'] as const;
 const CARD_BOTTOM_SCRIM_STYLE = { top: '42%' } as const;
 
-type VaultFilter = 'all' | 'ready' | 'offline' | 'favorites';
+type VaultFilter = 'all' | 'subtitled' | 'drive' | 'offline' | 'favorites';
 type VaultSort = 'newest' | 'oldest' | 'title' | 'title_desc' | 'largest' | 'smallest';
 
 const VAULT_SORT_OPTIONS: Array<{ id: VaultSort; label: string }> = [
@@ -133,7 +134,7 @@ const VaultClipCard: React.FC<VaultClipCardProps> = React.memo(
         <LinearFade colors={CARD_TOP_SCRIM} style={CARD_TOP_SCRIM_STYLE} />
         <LinearFade colors={CARD_BOTTOM_SCRIM} style={CARD_BOTTOM_SCRIM_STYLE} />
 
-        {/* Top Row */}
+        {/* Top Row — clean, uncluttered badges */}
         <View style={styles.cardTopRow}>
           <View style={styles.cardTopLeft}>
             {isOffline ? (
@@ -155,11 +156,6 @@ const VaultClipCard: React.FC<VaultClipCardProps> = React.memo(
                 <Text style={styles.ccBadgeText}>CC</Text>
               </View>
             ) : null}
-            {isDriveBacked ? (
-              <View style={styles.driveBadge}>
-                <Cloud size={9.5} color="#d1fae5" />
-              </View>
-            ) : null}
           </View>
 
           <View style={styles.cardTopRight}>
@@ -169,17 +165,15 @@ const VaultClipCard: React.FC<VaultClipCardProps> = React.memo(
               </View>
             ) : (
               <>
-                <TouchableOpacity
-                  onPress={() => onToggleFavorite(item)}
-                  hitSlop={6}
-                  style={[styles.cardIconBtn, item.is_favorite && styles.cardIconBtnFav]}
-                >
-                  <Heart
-                    size={12.5}
-                    color={item.is_favorite ? '#fb7185' : '#f8fafc'}
-                    fill={item.is_favorite ? '#fb7185' : 'none'}
-                  />
-                </TouchableOpacity>
+                {item.is_favorite ? (
+                  <TouchableOpacity
+                    onPress={() => onToggleFavorite(item)}
+                    hitSlop={6}
+                    style={[styles.cardIconBtn, styles.cardIconBtnFav]}
+                  >
+                    <Heart size={12} color="#fb7185" fill="#fb7185" />
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
                   onPress={() => onOpenMenu(item)}
                   hitSlop={6}
@@ -198,9 +192,16 @@ const VaultClipCard: React.FC<VaultClipCardProps> = React.memo(
             {formatDisplayTitle(item.title)}
           </Text>
           <View style={styles.cardMetaRow}>
-            <Text numberOfLines={1} style={styles.cardMeta}>
-              {formatBytes(item.file_size_bytes)}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flex: 1, minWidth: 0 }}>
+              {isDriveBacked ? (
+                <View style={styles.driveInlineDot}>
+                  <Cloud size={9.5} color="#6ee7b7" />
+                </View>
+              ) : null}
+              <Text numberOfLines={1} style={styles.cardMeta}>
+                {formatBytes(item.file_size_bytes)}
+              </Text>
+            </View>
             {durText ? (
               <View style={styles.durPill}>
                 <Text style={styles.durPillText}>{durText}</Text>
@@ -371,8 +372,10 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
 
   const displayedVideos = useMemo(() => {
     let list = videos;
-    if (filter === 'ready') {
-      list = videos.filter((v) => v.status === 'LOCAL_READY' || v.status === 'READY' || v.status === 'REMOTE_ONLY');
+    if (filter === 'subtitled') {
+      list = videos.filter((v) => Boolean(v.has_subtitles));
+    } else if (filter === 'drive') {
+      list = videos.filter((v) => v.source === 'GDRIVE');
     } else if (filter === 'offline') {
       list = videos.filter((v) => offlineVideoIds.has(v.video_id));
     } else if (filter === 'favorites') {
@@ -599,11 +602,10 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               <View style={styles.lockEmblem}>
                 <Lock size={15} color="#d8b4fe" />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.eyebrow}>VELVET VAULT</Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.titleRow}>
                   <Text numberOfLines={1} style={styles.title}>
-                    Private Clips
+                    Velvet Vault
                   </Text>
                   <View style={styles.countPill}>
                     <Text style={styles.countPillText}>{videos.length}</Text>
@@ -663,14 +665,6 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
               >
                 {showSearchBar ? <X size={16} color="#e9d5ff" /> : <Search size={16} color="#cbd5e1" />}
               </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => loadVaultVideos(true)}
-                style={styles.iconCircle}
-                accessibilityLabel="Refresh Vault"
-              >
-                <RefreshCw size={15} color="#cbd5e1" />
-              </TouchableOpacity>
             </View>
           </View>
 
@@ -693,14 +687,19 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
             </View>
           )}
 
-          {/* Filter Capsule with Live Counts */}
-          <View style={styles.segmentTrack}>
+          {/* Sleek Scrollable Filter Pills */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterScrollRow}
+          >
             {(
               [
-                { id: 'all', label: 'All', count: vaultStats.total },
-                { id: 'ready', label: 'Ready', count: vaultStats.readyCount },
+                { id: 'all', label: 'All Clips', count: vaultStats.total },
+                { id: 'subtitled', label: 'CC', count: vaultStats.ccCount },
+                { id: 'drive', label: 'Drive', count: vaultStats.driveCount },
                 { id: 'offline', label: 'Offline', count: vaultStats.offlineCount },
-                { id: 'favorites', label: 'Favs', count: vaultStats.favCount },
+                { id: 'favorites', label: 'Favorites', count: vaultStats.favCount },
               ] as const
             ).map(({ id, label, count }) => {
               const active = filter === id;
@@ -711,19 +710,21 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
                     Haptics.selectionAsync().catch(() => {});
                     setFilter(id);
                   }}
-                  style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+                  style={[styles.filterPill, active && styles.filterPillActive]}
                   activeOpacity={0.82}
                 >
-                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                  <Text style={[styles.filterPillText, active && styles.filterPillTextActive]}>
                     {label}
                   </Text>
-                  <Text style={[styles.segmentCount, active && styles.segmentCountActive]}>
-                    {count}
-                  </Text>
+                  <View style={[styles.filterPillBadge, active && styles.filterPillBadgeActive]}>
+                    <Text style={[styles.filterPillCount, active && styles.filterPillCountActive]}>
+                      {count}
+                    </Text>
+                  </View>
                 </TouchableOpacity>
               );
             })}
-          </View>
+          </ScrollView>
 
           {selectMode && (
             <View style={styles.selectStrip}>
@@ -1395,45 +1396,67 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontFamily: FONTS.medium,
   },
-  segmentTrack: {
-    flexDirection: 'row',
-    backgroundColor: MIDNIGHT.surface,
-    borderRadius: 999,
-    padding: 4,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-    gap: 4,
-  },
-  segmentBtn: {
-    flex: 1,
+  filterScrollRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 7.5,
+    gap: 7,
+    paddingVertical: 1,
+  },
+  filterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 12,
+    paddingRight: 8,
+    paddingVertical: 6.5,
     borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.11)',
   },
-  segmentBtnActive: {
-    backgroundColor: '#c084fc',
+  filterPillActive: {
+    backgroundColor: 'rgba(168, 85, 247, 0.24)',
+    borderColor: 'rgba(216, 180, 254, 0.58)',
   },
-  segmentText: {
-    color: MIDNIGHT.textMuted,
-    fontSize: 11.5,
+  filterPillText: {
+    color: '#a1a1aa',
+    fontSize: 12,
     fontFamily: FONTS.semibold,
   },
-  segmentTextActive: {
-    color: '#09090b',
+  filterPillTextActive: {
+    color: '#faf5ff',
     fontFamily: FONTS.extrabold,
   },
-  segmentCount: {
-    color: MIDNIGHT.textSubtle,
+  filterPillBadge: {
+    minWidth: 20,
+    paddingHorizontal: 5.5,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+  },
+  filterPillBadgeActive: {
+    backgroundColor: 'rgba(216, 180, 254, 0.25)',
+  },
+  filterPillCount: {
+    color: '#94a3b8',
     fontSize: 10,
     fontFamily: FONTS.bold,
     ...TABULAR_NUMS,
   },
-  segmentCountActive: {
-    color: 'rgba(9, 9, 11, 0.72)',
+  filterPillCountActive: {
+    color: '#f3e8ff',
     fontFamily: FONTS.extrabold,
+  },
+  driveInlineDot: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    borderWidth: 1,
+    borderColor: 'rgba(110, 231, 183, 0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   gridContent: {
     padding: 14,

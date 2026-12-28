@@ -27,7 +27,8 @@
   <a href="#-install-the-android-app">Android App</a> •
   <a href="#-set-up-your-server-5-minutes">5-Min Server Setup</a> •
   <a href="#-connect-drive-ai-subtitles--vpn">Connect Services</a> •
-  <a href="#-server-requirements">Server Specs</a> •
+  <a href="docs/DOCUMENTATION.md">Full Docs</a> •
+  <a href="docs/API.md">API Reference</a> •
   <a href="#-everyday-commands--troubleshooting">Troubleshooting</a>
 </p>
 
@@ -147,7 +148,7 @@ Everything below is configured **directly inside the web UI** — zero SSH or co
 
 ```mermaid
 flowchart LR
-    Client["Web & Android App"] --> Proxy["Caddy HTTPS / Nginx Gzip"]
+    Client["Web & Android App"] --> Proxy["Caddy (HTTP/2, HTTP/3, Auto-HTTPS & Gzip)"]
     Proxy -->|"Video / HLS / Drive Streams (32 MB bursts)"| Go["Go Streamer Sidecar"]
     Proxy -->|"API, Auth & Live SSE"| API["FastAPI Backend"]
     API --> Redis["Redis Queue & Pub/Sub"]
@@ -157,6 +158,8 @@ flowchart LR
     Go --> GDrive["Google Drive API"]
     Worker --> Colab["Ephemeral Google Colab GPU (Whisper Large V3)"]
 ```
+
+> 📖 Looking for the deep dive? Read the **[Complete Documentation](docs/DOCUMENTATION.md)** (architecture, security, storage guard, env vars, mobile & web internals) and the **[Full API Reference](docs/API.md)** (every REST, SSE, HLS & streaming endpoint with safe redacted examples).
 
 ---
 
@@ -230,7 +233,7 @@ Lumio automatically restores your **JWT signing key**, **users**, **HTTPS domain
 ## 🔐 Privacy & Security by Design
 
 - **Zero Admin Tracking:** Admin accounts never record IP addresses, device session logs, or playback telemetry.
-- **No Access Logs:** Nginx runs with `access_log off` so visitor IPs and media URLs are never written to disk.
+- **No Access Logs & No Indexing:** Caddy runs without access logs and emits `X-Robots-Tag: noindex, nofollow, noarchive` so visitor IPs, media URLs, and private servers stay off disk and out of search engines.
 - **Encrypted Config Backups:** Sensitive configs like WireGuard `wg0.conf` are encrypted before being stored in MongoDB, and all secrets live strictly in your local `.env` (never in Git).
 - **Strict Role Isolation:** Non-admin users only see features you grant them; VPN status, Admin Console, and Private Vault remain strictly access-controlled.
 

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import * as Tabs from '@radix-ui/react-tabs';
 import {
   Activity,
   AlertTriangle,
@@ -386,19 +387,19 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
   return (
     <div className="space-y-5">
       {/* VPS Runtime Readiness Banner */}
-      <div className="dc-bento-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="dc-docs-card rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <div
             className={`w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${
               cliStatus === null && loading
-                ? 'bg-white/[0.06] border-white/15 text-violet-300'
+                ? 'dc-docs-panel text-violet-400'
                 : cliStatus?.ready
-                ? 'bg-violet-400/15 border-violet-400/35 text-violet-300'
-                : 'bg-amber-400/15 border-amber-300/35 text-amber-300'
+                ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-400'
+                : 'bg-amber-500/12 border-amber-400/30 text-amber-400'
             }`}
           >
             {cliStatus === null && loading ? (
-              <div className="dc-loader-orbital scale-75" />
+              <Loader2 className="w-5 h-5 animate-spin" />
             ) : cliStatus?.ready ? (
               <ShieldCheck className="w-5 h-5" />
             ) : (
@@ -406,7 +407,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             )}
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm font-bold text-white">
+            <h2 className="dc-docs-heading text-sm font-bold text-white">
               {cliStatus === null && loading
                 ? 'Checking Colab GPU Engine...'
                 : cliStatus?.ready
@@ -425,7 +426,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
         <button
           type="button"
           onClick={openConnectModal}
-          className="btn-cinema inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shrink-0"
+          className="dc-docs-cta inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold shrink-0"
         >
           <Plus className="w-4 h-4" />
           <span>Connect Google AI Account</span>
@@ -434,13 +435,13 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
 
       {/* Interrupted Colab Batch Recovery Banner */}
       {interruptedBatch.count > 0 && (
-        <div className="rounded-2xl bg-violet-500/12 border border-violet-400/40 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="dc-docs-card rounded-2xl border-[#f06a6a]/40 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">
-            <p className="text-xs font-bold text-violet-100">
+            <p className="text-xs font-bold text-white">
               Interrupted Colab Batch Detected ({interruptedBatch.count}{' '}
               {interruptedBatch.count === 1 ? 'video' : 'videos'})
             </p>
-            <p className="text-[11px] font-mono text-zinc-300 truncate">
+            <p className="text-[11px] font-mono text-zinc-400 truncate">
               Saved before last server restart:{' '}
               {interruptedBatch.items
                 .slice(0, 3)
@@ -454,7 +455,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
               type="button"
               disabled={interruptedBusy}
               onClick={handleResumeInterrupted}
-              className="btn-cinema inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold disabled:opacity-50"
+              className="dc-docs-cta inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold disabled:opacity-50"
             >
               {interruptedBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCw className="w-3.5 h-3.5" />}
               <span>Resume Batch</span>
@@ -463,7 +464,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
               type="button"
               disabled={interruptedBusy}
               onClick={handleDiscardInterrupted}
-              className="px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/15 text-xs font-semibold text-zinc-300 transition disabled:opacity-50"
+              className="px-3 py-1.5 rounded-xl dc-docs-panel text-xs font-semibold text-zinc-300 transition disabled:opacity-50"
             >
               Discard
             </button>
@@ -474,7 +475,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
       {/* Anti-Ban Circuit Breaker Cooldown Notice */}
       {cliStatus?.circuit_breaker?.open && (
         <div className="rounded-2xl bg-amber-500/10 border border-amber-400/35 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="text-xs text-amber-100">
+          <div className="text-xs text-amber-300">
             <span className="font-bold">Anti-Ban Cooldown Active:</span> Provisioning paused for{' '}
             <span className="font-mono font-bold">
               {Math.ceil(cliStatus.circuit_breaker.remaining_seconds / 60)}m
@@ -488,37 +489,34 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
               loadAll();
               onNotify('Circuit breaker reset', 'info');
             }}
-            className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-xs font-bold text-amber-100 shrink-0"
+            className="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-xs font-bold text-amber-300 shrink-0"
           >
             Reset Cooldown
           </button>
         </div>
       )}
 
-      {/* Live Colab GPU Queue (strictly isolated in AI Compute; moves to Server Notifications on completion) */}
-      <div className="dc-bento-card rounded-2xl p-5 space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+      {/* Live Colab GPU Queue */}
+      <div className="dc-docs-card rounded-2xl p-5 space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500/25 via-fuchsia-500/20 to-sky-500/20 border border-violet-400/35 flex items-center justify-center shrink-0">
-              <Cpu className="w-4 h-4 text-violet-300" />
+            <span className="w-8 h-8 rounded-lg bg-violet-500/12 border border-violet-400/30 flex items-center justify-center shrink-0">
+              <Cpu className="w-4 h-4 text-violet-400" />
             </span>
             <div>
               <div className="flex items-center gap-2">
-                <h3 className="text-sm font-bold text-white flex items-center gap-1.5">
-                  <span className={liveColabJobs.length > 0 ? 'dc-flame' : ''}>🔥</span>
-                  <span>Live Colab GPU Jobs</span>
-                </h3>
+                <h3 className="dc-docs-heading text-sm font-bold text-white">Live Colab GPU Jobs</h3>
                 <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
                     liveColabJobs.length > 0
-                      ? 'bg-gradient-to-r from-orange-500/25 to-violet-500/25 border-orange-400/45 text-orange-100 shadow-[0_0_16px_-6px_rgba(251,146,60,0.8)]'
-                      : 'bg-white/[0.06] border-white/10 text-zinc-400'
+                      ? 'bg-[#f06a6a]/15 border-[#f06a6a]/35 text-[#f06a6a]'
+                      : 'dc-docs-panel text-zinc-400'
                   }`}
                 >
                   {liveColabJobs.length} active
                 </span>
                 {sseLive && (
-                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-[9.5px] font-mono font-bold text-emerald-300">
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/12 border border-emerald-400/30 text-[9.5px] font-mono font-bold text-emerald-400">
                     <span className="dc-sonar-wrap w-2 h-2">
                       <span className="dc-sonar-ring bg-emerald-400/80" />
                       <span className="relative w-1.5 h-1.5 rounded-full bg-emerald-400" />
@@ -528,12 +526,12 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 )}
               </div>
               <p className="text-[11px] text-zinc-400 mt-0.5">
-                Jobs stay exclusively here while running on Colab and move to{' '}
-                <span className="inline-flex items-center gap-1 text-zinc-200 font-medium">
-                  <Bell className="w-3 h-3 text-violet-300 inline" />
+                Jobs run here on Colab and move to{' '}
+                <span className="inline-flex items-center gap-1 text-white font-medium">
+                  <Bell className="w-3 h-3 text-[#2dd4bf] inline" />
                   Server Notifications
                 </span>{' '}
-                the moment they return to the server.
+                upon completion.
               </p>
             </div>
           </div>
@@ -552,7 +550,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                   onNotify(err instanceof Error ? err.message : 'Unable to clear stale jobs', 'error');
                 }
               }}
-              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] font-semibold text-zinc-300 transition shrink-0"
+              className="px-2.5 py-1.5 rounded-lg dc-docs-panel text-[11px] font-semibold text-zinc-300 transition shrink-0"
               title="Remove stuck Colab jobs left over from a previous server restart"
             >
               Clear Stuck
@@ -561,9 +559,9 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
         </div>
 
         {liveColabJobs.length === 0 ? (
-          <div className="rounded-xl bg-[#0d0f12]/70 border border-white/[0.07] px-4 py-3 text-xs font-mono text-zinc-400 flex items-center justify-between gap-2">
+          <div className="rounded-xl dc-docs-panel px-4 py-3 text-xs font-mono text-zinc-400 flex items-center justify-between gap-2">
             <span>No active Colab GPU jobs right now.</span>
-            <span className="text-[10px] text-zinc-500">Auto-updates in real time</span>
+            <span className="text-[10.5px] text-zinc-500">Auto-updates in real time</span>
           </div>
         ) : (
           <div className="space-y-3">
@@ -575,32 +573,32 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 return (
                   <div
                     key={jid}
-                    className="p-3.5 rounded-xl bg-violet-500/[0.07] border border-violet-400/30 space-y-2"
+                    className="p-3.5 rounded-xl dc-docs-panel border-[#f06a6a]/30 space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 min-w-0">
-                          <Loader2 className="w-3.5 h-3.5 text-violet-300 animate-spin shrink-0" />
+                          <Loader2 className="w-3.5 h-3.5 text-[#f06a6a] animate-spin shrink-0" />
                           <p className="text-xs font-bold text-white truncate">{cleanTitle}</p>
                           {job.is_hidden && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-[9px] font-mono font-bold text-violet-200 shrink-0">
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/35 text-[9px] font-mono font-bold text-violet-300 shrink-0">
                               <Lock className="w-2.5 h-2.5" />
                               <span>VAULT</span>
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] font-mono text-zinc-300 truncate mt-1">
+                        <p className="text-[11px] font-mono text-zinc-400 truncate mt-1">
                           {job.stage || job.status}
                         </p>
                       </div>
-                      <span className="text-xs font-mono font-bold text-violet-200 shrink-0">
+                      <span className="text-xs font-mono font-bold text-[#f06a6a] shrink-0">
                         {pct.toFixed(0)}%
                       </span>
                     </div>
 
-                    <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                       <div
-                        className="h-full rounded-full bg-gradient-to-r from-violet-400 via-fuchsia-400 to-sky-400 dc-progress-flow transition-all duration-300"
+                        className="h-full rounded-full bg-gradient-to-r from-[#f06a6a] to-[#2dd4bf] transition-all duration-300"
                         style={{ width: `${Math.max(5, pct)}%` }}
                       />
                     </div>
@@ -608,12 +606,12 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-zinc-400">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {job.gpu_tier && (
-                          <span className="px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/35 text-violet-200 font-bold">
+                          <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/30 text-violet-300 font-bold">
                             {job.gpu_tier}
                           </span>
                         )}
                         {job.source_type && (
-                          <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-400/30 text-sky-200 uppercase">
+                          <span className="px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/30 text-sky-400 uppercase">
                             {job.source_type}
                           </span>
                         )}
@@ -623,7 +621,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                         type="button"
                         disabled={cancellingJobId === jid}
                         onClick={() => handleCancelColabJob(jid)}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/30 text-rose-200 font-semibold transition disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/12 hover:bg-rose-500/20 border border-rose-400/30 text-rose-400 font-semibold transition disabled:opacity-50"
                       >
                         <XCircle className="w-3 h-3" />
                         <span>{cancellingJobId === jid ? 'Stopping...' : 'Cancel'}</span>
@@ -634,7 +632,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
               })}
             </div>
             {liveColabJobs.length > 10 && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/[0.08] text-xs">
                 <span className="text-[11px] font-mono text-zinc-400">
                   Showing {(safeLivePage - 1) * 10 + 1}–{Math.min(safeLivePage * 10, liveColabJobs.length)} of{' '}
                   {liveColabJobs.length} live jobs
@@ -644,19 +642,19 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                     type="button"
                     disabled={safeLivePage <= 1}
                     onClick={() => setLivePage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold disabled:opacity-40"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg dc-docs-panel text-zinc-200 font-semibold disabled:opacity-40"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                     <span>Prev</span>
                   </button>
-                  <span className="px-2 py-1 rounded-lg bg-[#0d0f12] border border-white/10 text-[11px] font-mono text-zinc-200">
+                  <span className="px-2 py-1 rounded-lg dc-docs-subpanel text-[11px] font-mono text-zinc-300">
                     Page {safeLivePage} / {liveTotalPages}
                   </span>
                   <button
                     type="button"
                     disabled={safeLivePage >= liveTotalPages}
                     onClick={() => setLivePage((p) => Math.min(liveTotalPages, p + 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold disabled:opacity-40"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg dc-docs-panel text-zinc-200 font-semibold disabled:opacity-40"
                   >
                     <span>Next</span>
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -668,32 +666,32 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
         )}
       </div>
 
-      {/* GPU Selector & Auto-Fallback Control Card */}
-      <div className="dc-bento-card rounded-2xl p-5 space-y-4">
+      {/* GPU Selector & Auto-Fallback Control Card (Numbered Tactile Cards) */}
+      <div className="dc-docs-card rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-white flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-violet-300" />
+            <h3 className="dc-docs-heading text-sm font-bold text-white flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-[#2dd4bf]" />
               <span>Colab GPU Tier &amp; Fallback Ladder</span>
             </h3>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Anti-ban guarded: strictly 1 active session at a time, zero silent CLI retries, max 1-step fallback to T4, and 10-min cooldown on 503/403 blocks.
+              Anti-ban guarded: 1 active session at a time, zero silent retries, max 1-step fallback to T4, 10-min cooldown on 503/403.
             </p>
           </div>
-          <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#090a0b] border border-white/10 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl dc-docs-panel cursor-pointer select-none">
             <input
               type="checkbox"
               checked={autoFallback}
               disabled={savingSettings}
               onChange={(e) => handleUpdateSettings({ auto_fallback: e.target.checked })}
-              className="accent-green-400 w-4 h-4"
+              className="accent-[#f06a6a] w-4 h-4"
             />
-            <span className="text-xs font-semibold text-zinc-200">Account Auto-Fallback</span>
+            <span className="text-xs font-semibold text-white">Account Auto-Fallback</span>
           </label>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {GPU_CHOICES.map((g) => {
+          {GPU_CHOICES.map((g, idx) => {
             const active = gpuPref === g.id;
             return (
               <button
@@ -703,22 +701,26 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 onClick={() => handleUpdateSettings({ gpu_preference: g.id })}
                 className={`p-3.5 rounded-xl border text-left transition ${
                   active
-                    ? 'bg-violet-400/15 border-violet-400/45 text-white'
-                    : 'bg-[#090a0b]/70 border-white/10 text-zinc-300 hover:border-white/25'
+                    ? 'border-[#f06a6a] bg-[#f06a6a]/10 shadow-[0_0_24px_-14px_rgba(240,106,106,0.7)]'
+                    : 'dc-docs-panel hover:border-white/25'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold flex items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="inline-flex items-center gap-1.5">
                     {g.id === 'auto_best' ? (
-                      <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+                      <Sparkles className={`w-3.5 h-3.5 ${active ? 'text-[#f06a6a]' : 'text-[#2dd4bf]'}`} />
                     ) : (
-                      <Zap className="w-3.5 h-3.5 text-violet-300" />
+                      <Zap className={`w-3.5 h-3.5 ${active ? 'text-[#f06a6a]' : 'text-[#2dd4bf]'}`} />
                     )}
-                    <span>{g.label}</span>
+                    <span className="text-xs font-bold text-white">{g.label}</span>
                   </span>
-                  {active && <Check className="w-4 h-4 text-violet-300 shrink-0" />}
+                  {active ? (
+                    <Check className="w-4 h-4 text-[#f06a6a] shrink-0" />
+                  ) : (
+                    <span className="text-[10px] font-mono text-zinc-500">0{idx + 1}</span>
+                  )}
                 </div>
-                <p className="text-[11px] font-mono text-zinc-400 mt-1">{g.desc}</p>
+                <p className="text-[11px] font-mono text-zinc-400">{g.desc}</p>
               </button>
             );
           })}
@@ -726,10 +728,10 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
       </div>
 
       {/* Connected Google AI Accounts */}
-      <div className="dc-bento-card rounded-2xl p-5 space-y-3.5">
-        <div className="flex items-center justify-between">
+      <div className="dc-docs-card rounded-2xl p-5 space-y-3.5">
+        <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
           <div>
-            <h3 className="text-sm font-bold text-white">Connected Google AI Accounts</h3>
+            <h3 className="dc-docs-heading text-sm font-bold text-white">Connected Google AI Accounts</h3>
             <p className="text-xs text-zinc-400">
               Isolated from Google Drive storage accounts. Encrypted keyrings persist in MongoDB across server rebuilds.
             </p>
@@ -737,26 +739,26 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
           <button
             type="button"
             onClick={loadAll}
-            className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
+            className="p-2 rounded-lg dc-docs-panel text-zinc-300 hover:border-white/25 transition"
             title="Reload accounts"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-violet-300' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin text-[#2dd4bf]' : ''}`} />
           </button>
         </div>
 
         {loading && accounts.length === 0 ? (
           <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-400">
-            <Loader2 className="w-4 h-4 animate-spin text-violet-300" />
+            <Loader2 className="w-4 h-4 animate-spin text-[#2dd4bf]" />
             <span>Loading connected accounts...</span>
           </div>
         ) : accounts.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] p-8 text-center space-y-3">
-            <KeyRound className="w-7 h-7 mx-auto text-violet-300" />
-            <p className="text-sm font-semibold text-white">No Google AI Accounts Linked</p>
+          <div className="rounded-2xl border border-dashed border-white/15 dc-docs-panel p-8 text-center space-y-3">
+            <KeyRound className="w-7 h-7 mx-auto text-[#f06a6a]" />
+            <p className="dc-docs-heading text-sm font-bold text-white">No Google AI Accounts Linked</p>
             <p className="text-xs text-zinc-400 max-w-md mx-auto">
-              Link a Google Colab account once from this browser—no SSH required—to unlock GPU-accelerated OpenAI Whisper Large V3 subtitles.
+              Link a Google Colab account once from this browser—no SSH required—to unlock GPU-accelerated Whisper Large V3 subtitles.
             </p>
-            <button type="button" onClick={openConnectModal} className="btn-cinema px-5 py-2 rounded-xl text-xs font-bold">
+            <button type="button" onClick={openConnectModal} className="dc-docs-cta px-5 py-2 rounded-xl text-xs font-bold">
               Connect Google AI Account
             </button>
           </div>
@@ -769,8 +771,8 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                   key={acct.account_id}
                   className={`rounded-2xl p-4 border space-y-3 transition ${
                     acct.is_active
-                      ? 'bg-violet-300/[0.07] border-violet-400/40'
-                      : 'bg-[#090a0b]/80 border-white/10'
+                      ? 'border-[#f06a6a] bg-[#f06a6a]/[0.06]'
+                      : 'dc-docs-panel'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -778,8 +780,8 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="text-sm font-bold text-white truncate">{acct.email || acct.label}</p>
                         {acct.is_active && (
-                          <span className="px-2 py-0.5 rounded-full bg-violet-400/20 border border-violet-400/40 text-[10px] font-bold text-violet-200">
-                            Active for AI Generation
+                          <span className="px-2 py-0.5 rounded-full bg-[#f06a6a]/15 border border-[#f06a6a]/35 text-[10px] font-bold text-[#f06a6a]">
+                            Active for AI
                           </span>
                         )}
                       </div>
@@ -791,17 +793,17 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                     <span
                       className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0 border ${
                         healthy
-                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                          : 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                          ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-400'
+                          : 'bg-rose-500/12 border-rose-400/30 text-rose-400'
                       }`}
                     >
                       {healthy ? 'Connected' : 'Re-auth Required'}
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between px-3 py-2 rounded-xl bg-black/40 border border-white/[0.07] text-xs">
+                  <div className="flex items-center justify-between px-3 py-2 rounded-xl dc-docs-subpanel border border-white/[0.07] text-xs">
                     <span className="text-zinc-400">Compute Units</span>
-                    <span className="font-mono font-bold text-violet-200">
+                    <span className="font-mono font-bold text-[#2dd4bf]">
                       {acct.cached_compute_units !== null && acct.cached_compute_units !== undefined
                         ? `${acct.cached_compute_units} CU`
                         : 'Click Refresh'}
@@ -809,7 +811,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                   </div>
 
                   {acct.ineligible_gpus && acct.ineligible_gpus.length > 0 && (
-                    <p className="text-[10px] font-mono text-zinc-500">
+                    <p className="text-[10.5px] font-mono text-zinc-500">
                       Auto-skipped tiers: {acct.ineligible_gpus.join(', ')}
                     </p>
                   )}
@@ -820,7 +822,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                         type="button"
                         disabled={savingSettings}
                         onClick={() => handleUpdateSettings({ active_account_id: acct.account_id })}
-                        className="px-3 py-1.5 rounded-xl bg-violet-400/15 hover:bg-violet-300/25 border border-violet-400/35 text-xs font-bold text-violet-200 transition"
+                        className="px-3 py-1.5 rounded-lg bg-[#f06a6a]/14 hover:bg-[#f06a6a]/22 border border-[#f06a6a]/35 text-xs font-bold text-[#f06a6a] transition"
                       >
                         Set Active
                       </button>
@@ -829,7 +831,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                       type="button"
                       disabled={refreshingId === acct.account_id}
                       onClick={() => handleRefreshAccount(acct.account_id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-zinc-200 transition"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg dc-docs-card text-xs font-semibold text-zinc-200 transition"
                     >
                       <RefreshCw className={`w-3.5 h-3.5 ${refreshingId === acct.account_id ? 'animate-spin' : ''}`} />
                       <span>Refresh</span>
@@ -837,7 +839,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                     <button
                       type="button"
                       onClick={() => handleDeleteAccount(acct)}
-                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-xs font-semibold text-rose-300 transition"
+                      className="ml-auto inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-400/25 text-xs font-semibold text-rose-400 transition"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Disconnect</span>
@@ -851,52 +853,52 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
       </div>
 
       {/* Compute Unit Usage Breakdown & Paginated Job History */}
-      <div className="dc-bento-card rounded-2xl p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10">
+      <div className="dc-docs-card rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500/25 via-sky-500/20 to-cyan-500/20 border border-violet-400/35 flex items-center justify-center shrink-0">
-              <Activity className="w-4 h-4 text-violet-300" />
+            <span className="w-8 h-8 rounded-lg bg-[#2dd4bf]/12 border border-[#2dd4bf]/30 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4 text-[#2dd4bf]" />
             </span>
             <div>
-              <h3 className="text-sm font-bold text-white">Compute Unit Usage &amp; Colab History</h3>
+              <h3 className="dc-docs-heading text-sm font-bold text-white">Compute Unit Usage &amp; Colab History</h3>
               <p className="text-[11px] text-zinc-400">
-                Tracks where your Colab GPU time &amp; estimated compute units went across done and failed jobs.
+                Tracks Colab GPU runtime and estimated compute units across completed and failed jobs.
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <span className="px-2.5 py-1 rounded-full bg-violet-500/15 border border-violet-400/35 text-[11px] font-mono font-bold text-violet-200">
+            <span className="px-2.5 py-1 rounded-lg dc-docs-panel text-[11px] font-mono font-bold text-[#2dd4bf]">
               {usage ? `${usage.total_cu_estimated.toFixed(3)} CU est.` : '0.000 CU'}
             </span>
             <button
               type="button"
               onClick={() => loadUsage(usageFilter, usagePage, usageLimit)}
-              className="p-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300"
+              className="p-1.5 rounded-lg dc-docs-panel text-zinc-300"
               title="Refresh usage history"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${usageLoading ? 'animate-spin text-violet-300' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${usageLoading ? 'animate-spin text-[#2dd4bf]' : ''}`} />
             </button>
           </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <div className="p-3.5 rounded-xl bg-[#0d0f12] border border-white/10">
-            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Total Jobs</p>
+          <div className="p-3.5 rounded-xl dc-docs-panel">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Total Jobs</p>
             <div className="flex items-baseline gap-2 mt-1">
-              <p className="font-display text-xl font-bold text-white">{usage?.total_jobs ?? 0}</p>
-              <span className="text-[10px] font-mono text-emerald-300">{usage?.done_jobs ?? 0} done</span>
-              <span className="text-[10px] font-mono text-rose-300">{usage?.failed_jobs ?? 0} failed</span>
+              <p className="dc-docs-heading text-xl font-bold text-white">{usage?.total_jobs ?? 0}</p>
+              <span className="text-[10.5px] font-mono text-emerald-400">{usage?.done_jobs ?? 0} done</span>
+              <span className="text-[10.5px] font-mono text-rose-400">{usage?.failed_jobs ?? 0} failed</span>
             </div>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#0d0f12] border border-white/10">
-            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Active GPU Time</p>
-            <p className="font-display text-xl font-bold text-sky-300 mt-1">
+          <div className="p-3.5 rounded-xl dc-docs-panel">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Active GPU Time</p>
+            <p className="dc-docs-heading text-xl font-bold text-sky-400 mt-1">
               {formatDuration(usage?.total_runtime_seconds || 0) || '0:00'}
             </p>
           </div>
-          <div className="p-3.5 rounded-xl bg-[#0d0f12] border border-white/10">
-            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">Est. Compute Units</p>
-            <p className="font-display text-xl font-bold text-violet-300 mt-1">
+          <div className="p-3.5 rounded-xl dc-docs-panel">
+            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-500">Est. Compute Units</p>
+            <p className="dc-docs-heading text-xl font-bold text-[#2dd4bf] mt-1">
               {(usage?.total_cu_estimated ?? 0).toFixed(3)} CU
             </p>
           </div>
@@ -907,49 +909,46 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             {usage.by_gpu.map((g) => (
               <span
                 key={g.gpu_tier}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.06] border border-white/15 text-[11px] font-mono text-zinc-200"
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full dc-docs-panel text-[11px] font-mono text-zinc-300"
               >
                 <Zap className="w-3 h-3 text-amber-400" />
                 <span className="font-bold text-white">{g.gpu_tier}</span>
                 <span>· {g.jobs} {g.jobs === 1 ? 'job' : 'jobs'}</span>
                 <span>· {formatDuration(g.runtime_seconds) || '0:00'}</span>
-                <span className="text-violet-300 font-bold">· {g.cu_estimated.toFixed(3)} CU</span>
+                <span className="text-[#2dd4bf] font-bold">· {g.cu_estimated.toFixed(3)} CU</span>
               </span>
             ))}
           </div>
         )}
 
-        {/* Filter Bar (All / Success / Failed) — strictly max 10 per page */}
+        {/* Radix Tabs Filter Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-          <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-[#0d0f12] border border-white/10">
-            {(
-              [
-                { id: 'all', label: 'All', count: usage?.total_jobs ?? 0, activeCls: 'bg-white/15 text-white border-white/25' },
-                { id: 'done', label: 'Success', count: usage?.done_jobs ?? 0, activeCls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' },
-                { id: 'failed', label: 'Failed', count: usage?.failed_jobs ?? 0, activeCls: 'bg-rose-500/20 text-rose-200 border-rose-400/40' },
-              ] as const
-            ).map((opt) => {
-              const active = usageFilter === opt.id;
-              return (
-                <button
+          <Tabs.Root
+            value={usageFilter}
+            onValueChange={(v) => {
+              setUsageFilter(v as 'all' | 'done' | 'failed');
+              setUsagePage(1);
+            }}
+          >
+            <Tabs.List className="inline-flex items-center gap-1 p-1 rounded-xl dc-docs-panel">
+              {(
+                [
+                  { id: 'all', label: 'All', count: usage?.total_jobs ?? 0 },
+                  { id: 'done', label: 'Success', count: usage?.done_jobs ?? 0 },
+                  { id: 'failed', label: 'Failed', count: usage?.failed_jobs ?? 0 },
+                ] as const
+              ).map((opt) => (
+                <Tabs.Trigger
                   key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setUsageFilter(opt.id);
-                    setUsagePage(1);
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${
-                    active ? opt.activeCls : 'border-transparent text-zinc-400 hover:text-white'
-                  }`}
+                  value={opt.id}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-zinc-400 hover:text-white data-[state=active]:bg-[#f06a6a] data-[state=active]:text-white transition"
                 >
                   <span>{opt.label}</span>
-                  <span className="px-1.5 py-0.2 rounded-md bg-black/30 text-[10px] font-mono">
-                    {opt.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                  <span className="text-[10.5px] font-mono opacity-80">{opt.count}</span>
+                </Tabs.Trigger>
+              ))}
+            </Tabs.List>
+          </Tabs.Root>
 
           <div className="flex items-center gap-2">
             {(usage?.failed_jobs ?? 0) > 0 && (
@@ -957,7 +956,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 type="button"
                 disabled={retryingAllFailed}
                 onClick={handleRetryAllFailed}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs font-semibold text-rose-200 transition disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/12 hover:bg-rose-500/20 border border-rose-400/30 text-xs font-semibold text-rose-400 transition disabled:opacity-50"
               >
                 {retryingAllFailed ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -973,7 +972,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
 
         {usageLoading && !usage ? (
           <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-400">
-            <Loader2 className="w-4 h-4 animate-spin text-violet-300" />
+            <Loader2 className="w-4 h-4 animate-spin text-[#2dd4bf]" />
             <span>Loading Colab job history...</span>
           </div>
         ) : !usage || usage.recent_runs.length === 0 ? (
@@ -989,38 +988,38 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             {usage.recent_runs.map((r) => (
               <div
                 key={`${r.job_id}-${r.timestamp}`}
-                className="p-3 rounded-xl bg-[#0d0f12]/90 border border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs"
+                className="p-3 rounded-xl dc-docs-panel flex flex-wrap items-center justify-between gap-2 text-xs"
               >
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-white truncate">{formatDisplayTitle(r.video_title)}</p>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] font-mono">
-                    <span className="px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/35 text-violet-200 font-bold">
+                    <span className="px-1.5 py-0.5 rounded bg-violet-500/12 border border-violet-400/30 text-violet-400 font-bold">
                       {r.gpu_tier}
                     </span>
-                    <span className="px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/30 text-sky-200 uppercase">
+                    <span className="px-1.5 py-0.5 rounded bg-sky-500/12 border border-sky-400/30 text-sky-400 uppercase">
                       {r.source_type}
                     </span>
                     <span className="inline-flex items-center gap-1 text-zinc-400">
-                      <Clock className="w-2.5 h-2.5 text-cyan-400" />
+                      <Clock className="w-2.5 h-2.5 text-[#2dd4bf]" />
                       {Math.round(r.runtime_seconds)}s GPU
                     </span>
                     {r.cue_count > 0 && <span className="text-zinc-400">· {r.cue_count} cues</span>}
                     {r.account_email && <span className="text-zinc-500 truncate">· {r.account_email}</span>}
                   </div>
                   {r.error && r.status !== 'COMPLETED' && (
-                    <p className="mt-1.5 text-[11px] text-rose-300/90 bg-rose-500/10 border border-rose-400/20 rounded-lg px-2.5 py-1 break-words">
+                    <p className="mt-1.5 text-[11px] text-rose-400 bg-rose-500/10 border border-rose-400/20 rounded-lg px-2.5 py-1 break-words">
                       {r.error}
                     </p>
                   )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
-                  <span className="font-bold text-violet-300">{Number(r.cu_estimated || 0).toFixed(3)} CU</span>
+                  <span className="font-bold text-[#2dd4bf]">{Number(r.cu_estimated || 0).toFixed(3)} CU</span>
                   {r.status !== 'COMPLETED' && (
                     <button
                       type="button"
                       disabled={retryingJobId === r.job_id}
                       onClick={() => handleRetrySingleJob(r.job_id)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-[10px] font-bold text-violet-200 transition disabled:opacity-50"
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#f06a6a]/14 hover:bg-[#f06a6a]/22 border border-[#f06a6a]/35 text-[10px] font-bold text-[#f06a6a] transition disabled:opacity-50"
                       title="Re-queue this video on Colab GPU"
                     >
                       {retryingJobId === r.job_id ? (
@@ -1034,10 +1033,10 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                   <span
                     className={`px-2 py-0.5 rounded-md border text-[10px] font-bold ${
                       r.status === 'COMPLETED'
-                        ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                        ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-400'
                         : r.status === 'CANCELLED'
-                        ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                        : 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                        ? 'bg-amber-500/12 border-amber-400/30 text-amber-400'
+                        : 'bg-rose-500/12 border-rose-400/30 text-rose-400'
                     }`}
                   >
                     {r.status === 'COMPLETED' ? 'DONE' : r.status}
@@ -1050,7 +1049,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
 
         {/* Pagination Controls */}
         {usage && usage.filtered_total > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.08] text-xs">
             <span className="text-[11px] font-mono text-zinc-400">
               Showing {(usage.page - 1) * usage.limit + 1}–
               {Math.min(usage.page * usage.limit, usage.filtered_total)} of {usage.filtered_total}{' '}
@@ -1061,19 +1060,19 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 type="button"
                 disabled={usage.page <= 1 || usageLoading}
                 onClick={() => setUsagePage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg dc-docs-panel text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
                 <span>Prev</span>
               </button>
-              <span className="px-2.5 py-1.5 rounded-lg bg-[#0d0f12] border border-white/10 text-[11px] font-mono text-zinc-200">
+              <span className="px-2.5 py-1.5 rounded-lg dc-docs-subpanel text-[11px] font-mono text-zinc-300">
                 Page {usage.page} / {usage.total_pages}
               </span>
               <button
                 type="button"
                 disabled={usage.page >= usage.total_pages || usageLoading}
                 onClick={() => setUsagePage((p) => Math.min(usage.total_pages, p + 1))}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg dc-docs-panel text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
               >
                 <span>Next</span>
                 <ChevronRight className="w-3.5 h-3.5" />
@@ -1088,23 +1087,25 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[90] bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
           onClick={(e) => {
             if (e.target === e.currentTarget && !oauthBusy) setOauthOpen(false);
           }}
         >
-          <div className="dc-modal-panel w-full max-w-md rounded-3xl bg-[#121416] border border-violet-400/30 shadow-2xl p-6 space-y-5">
-            <div className="flex items-center justify-between">
+          <div className="dc-docs-card dc-modal-panel w-full max-w-md rounded-2xl shadow-2xl p-6 space-y-5">
+            <div className="flex items-center justify-between pb-3 border-b border-white/[0.08]">
               <div>
-                <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-violet-300">
+                <p className="text-[10.5px] font-mono uppercase tracking-[0.16em] text-[#f06a6a]">
                   Step {oauthStep} of 3
                 </p>
-                <h3 className="text-base font-bold text-white mt-0.5">Connect Google AI Account</h3>
+                <h3 className="dc-docs-heading text-base font-bold text-white mt-0.5">
+                  Connect Google AI Account
+                </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setOauthOpen(false)}
-                className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-400"
+                className="p-2 rounded-lg dc-docs-panel text-zinc-400 hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1113,13 +1114,13 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
             {oauthStep === 1 && (
               <div className="space-y-4">
                 <p className="text-xs text-zinc-300 leading-relaxed">
-                  Lumio will launch an isolated headless <code className="text-violet-300">google-colab-cli</code> OAuth session. Sign in with the Google account that holds your Colab Pro / Pro+ compute units.
+                  Lumio will launch an isolated headless <code className="text-[#2dd4bf]">google-colab-cli</code> OAuth session. Sign in with the Google account that holds your Colab Pro / Pro+ compute units.
                 </p>
                 <button
                   type="button"
                   disabled={oauthBusy}
                   onClick={handleStartOauth}
-                  className="btn-cinema w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="dc-docs-cta w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {oauthBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ExternalLink className="w-4 h-4" />}
                   <span>{oauthBusy ? 'Generating Google Sign-In URL...' : 'Generate & Open Google Sign-In URL'}</span>
@@ -1129,44 +1130,44 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
 
             {oauthStep === 2 && (
               <div className="space-y-3.5">
-                <div className="p-3 rounded-xl bg-[#090a0b] border border-white/10 flex items-center justify-between gap-2">
+                <div className="p-3 rounded-xl dc-docs-panel flex items-center justify-between gap-2">
                   <span className="text-[11px] font-mono text-zinc-400 truncate">{oauthUrl}</span>
                   <a
                     href={oauthUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-violet-400/15 text-violet-200 text-[11px] font-bold shrink-0"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#f06a6a]/15 text-[#f06a6a] text-[11px] font-bold shrink-0"
                   >
                     <ExternalLink className="w-3 h-3" />
                     <span>Open</span>
                   </a>
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-zinc-200">Authorization Code</label>
+                  <label className="text-xs font-semibold text-white">Authorization Code</label>
                   <input
                     autoFocus
                     type="text"
                     value={oauthCode}
                     onChange={(e) => setOauthCode(e.target.value)}
                     placeholder="Paste code from Google sign-in page..."
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-violet-400/60"
+                    className="dc-docs-input w-full px-3.5 py-2.5 rounded-xl text-xs font-mono"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-zinc-200">Account Label (Optional)</label>
+                  <label className="text-xs font-semibold text-white">Account Label (Optional)</label>
                   <input
                     type="text"
                     value={oauthLabel}
                     onChange={(e) => setOauthLabel(e.target.value)}
                     placeholder="e.g. Personal Pro+ Account"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-[#090a0b] border border-white/15 text-xs text-white focus:outline-none focus:border-violet-400/60"
+                    className="dc-docs-input w-full px-3.5 py-2.5 rounded-xl text-xs"
                   />
                 </div>
                 <button
                   type="button"
                   disabled={oauthBusy || !oauthCode.trim()}
                   onClick={handleCompleteOauth}
-                  className="btn-cinema w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="dc-docs-cta w-full py-2.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-50"
                 >
                   {oauthBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                   <span>{oauthBusy ? 'Verifying & Encrypting Credentials...' : 'Verify & Save Account'}</span>
@@ -1176,10 +1177,12 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
 
             {oauthStep === 3 && oauthVerified && (
               <div className="space-y-4 text-center">
-                <CheckCircle2 className="w-10 h-10 mx-auto text-violet-300" />
+                <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-400" />
                 <div>
-                  <p className="text-sm font-bold text-white">{oauthVerified.email || oauthVerified.label}</p>
-                  <p className="text-xs font-mono text-violet-300 mt-1">
+                  <p className="dc-docs-heading text-sm font-bold text-white">
+                    {oauthVerified.email || oauthVerified.label}
+                  </p>
+                  <p className="text-xs font-mono text-[#2dd4bf] mt-1">
                     {oauthVerified.cached_compute_units != null
                       ? `${oauthVerified.cached_compute_units} Compute Units available`
                       : 'Verified & encrypted in MongoDB'}
@@ -1188,7 +1191,7 @@ export const AdminAiSection: React.FC<AdminAiSectionProps> = ({ onNotify, onRequ
                 <button
                   type="button"
                   onClick={() => setOauthOpen(false)}
-                  className="btn-cinema w-full py-2.5 rounded-xl text-xs font-bold"
+                  className="dc-docs-cta w-full py-2.5 rounded-xl text-xs font-bold"
                 >
                   Done
                 </button>

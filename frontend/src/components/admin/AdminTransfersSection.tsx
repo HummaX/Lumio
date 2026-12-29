@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import * as Tabs from '@radix-ui/react-tabs';
 import { Activity, ChevronLeft, ChevronRight, Loader2, Lock, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useTransfersActions } from '../../contexts/TransfersContext';
@@ -96,71 +97,80 @@ export const AdminTransfersSection: React.FC<AdminTransfersSectionProps> = ({
   };
 
   return (
-    <section className="dc-bento-card rounded-2xl p-4 sm:p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-white/10">
+    <section className="dc-docs-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5 border-b border-white/[0.08]">
         <div className="flex items-center gap-2.5">
-          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-500/25 via-sky-500/20 to-indigo-500/20 border border-cyan-400/35 flex items-center justify-center shrink-0">
-            <Activity className="w-4 h-4 text-cyan-400" />
+          <span className="w-8 h-8 rounded-lg bg-sky-500/12 border border-sky-400/30 flex items-center justify-center shrink-0">
+            <Activity className="w-4 h-4 text-sky-400" />
           </span>
-          <h2 className="text-sm font-bold text-white flex items-center gap-1.5">
-            <span className={counts.active > 0 ? 'dc-flame' : ''}>🚀</span>
-            <span>Active Transfers (All Users)</span>
-          </h2>
-          <span
-            className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-bold border ${
-              counts.active > 0
-                ? 'bg-gradient-to-r from-cyan-500/20 to-sky-500/20 border-cyan-400/45 text-cyan-100'
-                : 'bg-white/[0.06] border-white/10 text-zinc-400'
-            }`}
-          >
-            {counts.active} active
-          </span>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="dc-docs-heading text-sm font-bold text-white">
+                Active Transfers (All Users)
+              </h2>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10.5px] font-mono font-bold border ${
+                  counts.active > 0
+                    ? 'bg-[#f06a6a]/15 border-[#f06a6a]/35 text-[#f06a6a]'
+                    : 'dc-docs-panel text-zinc-400'
+                }`}
+              >
+                {counts.active} active
+              </span>
+            </div>
+            <p className="text-[11px] font-mono text-zinc-400 mt-0.5">
+              Downloads, Google Drive transfers &amp; server imports
+            </p>
+          </div>
         </div>
+
         <button
           type="button"
           disabled={clearing || counts.finished === 0}
           onClick={handleClearFinished}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-mono text-neutral-200 border border-white/10 transition disabled:opacity-40 disabled:pointer-events-none"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg dc-docs-panel text-[11px] font-mono text-zinc-200 hover:border-white/25 transition disabled:opacity-40 disabled:pointer-events-none"
         >
           {clearing ? <Loader2 className="w-3 h-3 animate-spin" /> : <Trash2 className="w-3 h-3" />}
           <span>{clearing ? 'Clearing...' : `Clear Finished (${counts.finished})`}</span>
         </button>
       </div>
 
-      {/* Filter Pills */}
+      {/* Radix Tabs Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0d0f12] border border-white/10">
-          {(
-            [
-              { id: 'all', label: 'All', count: counts.all, activeCls: 'bg-white/15 text-white border-white/25' },
-              { id: 'active', label: 'Active', count: counts.active, activeCls: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40' },
-              { id: 'done', label: 'Success', count: counts.done, activeCls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40' },
-              { id: 'failed', label: 'Failed', count: counts.failed, activeCls: 'bg-rose-500/20 text-rose-200 border-rose-400/40' },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => {
-                setFilter(opt.id);
-                setPage(1);
-              }}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition ${
-                filter === opt.id ? opt.activeCls : 'border-transparent text-zinc-400 hover:text-white'
-              }`}
-            >
-              <span>{opt.label}</span>
-              <span className="px-1.5 rounded-md bg-black/30 text-[10px] font-mono">{opt.count}</span>
-            </button>
-          ))}
-        </div>
+        <Tabs.Root
+          value={filter}
+          onValueChange={(v) => {
+            setFilter(v as 'all' | 'active' | 'done' | 'failed');
+            setPage(1);
+          }}
+        >
+          <Tabs.List className="inline-flex items-center gap-1 p-1 rounded-xl dc-docs-panel">
+            {(
+              [
+                { id: 'all', label: 'All', count: counts.all },
+                { id: 'active', label: 'Active', count: counts.active },
+                { id: 'done', label: 'Success', count: counts.done },
+                { id: 'failed', label: 'Failed', count: counts.failed },
+              ] as const
+            ).map((opt) => (
+              <Tabs.Trigger
+                key={opt.id}
+                value={opt.id}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold text-zinc-400 hover:text-white data-[state=active]:bg-[#f06a6a] data-[state=active]:text-white transition"
+              >
+                <span>{opt.label}</span>
+                <span className="text-[10.5px] font-mono opacity-80">{opt.count}</span>
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+        </Tabs.Root>
         <span className="text-[11px] font-mono text-zinc-500">Max {PAGE_SIZE} per page</span>
       </div>
 
       {pageItems.length === 0 ? (
-        <p className="text-xs text-neutral-400 font-mono py-2">
+        <div className="rounded-xl dc-docs-panel px-4 py-6 text-center text-xs text-zinc-400 font-mono">
           {filter === 'all' ? 'No active or recent server transfers.' : `No ${filter} transfers right now.`}
-        </p>
+        </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           {pageItems.map((t) => {
@@ -182,15 +192,17 @@ export const AdminTransfersSection: React.FC<AdminTransfersSectionProps> = ({
             return (
               <div
                 key={id}
-                className={`p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2 ${
+                className={`p-3.5 rounded-xl dc-docs-panel space-y-2 ${
                   isTorrent ? (seedsCount > 0 ? 'dc-torrent-row-ok' : 'dc-torrent-row-dead') : ''
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-semibold text-white truncate">{formatDisplayTitle(t.title || id)}</span>
+                    <span className="font-semibold text-white truncate">
+                      {formatDisplayTitle(t.title || id)}
+                    </span>
                     {t.is_hidden && (
-                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-[9px] font-mono font-bold text-violet-200 shrink-0">
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-violet-500/15 border border-violet-400/35 text-[9.5px] font-mono font-bold text-violet-300 shrink-0">
                         <Lock className="w-2.5 h-2.5" />
                         <span>VAULT</span>
                       </span>
@@ -213,31 +225,31 @@ export const AdminTransfersSection: React.FC<AdminTransfersSectionProps> = ({
                       </>
                     )}
                     {t.owner_username && (
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-sky-200 font-semibold">
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-sky-500/12 border border-sky-400/30 text-sky-400 font-semibold">
                         @{t.owner_username}
                       </span>
                     )}
                     <span
                       className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md border font-semibold ${
                         st === 'LOCAL_READY' || st === 'READY'
-                          ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
+                          ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-400'
                           : FAILED_SET.has(st)
-                          ? 'bg-rose-500/15 border-rose-400/35 text-rose-300'
+                          ? 'bg-rose-500/12 border-rose-400/30 text-rose-400'
                           : st === 'QUEUED'
-                          ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                          : 'bg-cyan-500/15 border-cyan-400/35 text-cyan-200'
+                          ? 'bg-amber-500/12 border-amber-400/30 text-amber-400'
+                          : 'bg-sky-500/12 border-sky-400/30 text-sky-400'
                       }`}
                     >
                       {st === 'LOCAL_READY' || st === 'READY' ? 'DONE' : st}
                     </span>
                   </div>
                 </div>
-                <p className="text-[11px] text-neutral-300 truncate">{t.stage || t.status}</p>
-                <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                <p className="text-[11px] text-zinc-400 truncate">{t.stage || t.status}</p>
+                <div className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${
                       isActive
-                        ? 'bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-400 dc-progress-flow'
+                        ? 'bg-gradient-to-r from-[#f06a6a] to-[#2dd4bf]'
                         : FAILED_SET.has(st)
                         ? 'bg-rose-400'
                         : 'bg-emerald-400'
@@ -245,15 +257,19 @@ export const AdminTransfersSection: React.FC<AdminTransfersSectionProps> = ({
                     style={{ width: `${pct}%` }}
                   />
                 </div>
-                <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-neutral-400">
-                  <span>{t.total_bytes ? `${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}` : ''}</span>
+                <div className="flex items-center justify-between gap-2 text-[10.5px] font-mono text-zinc-400">
+                  <span>
+                    {t.total_bytes ? `${formatBytes(t.downloaded_bytes)} / ${formatBytes(t.total_bytes)}` : ''}
+                  </span>
                   <div className="flex items-center gap-2">
-                    <span className="text-white">{[speedMb, formatEta(t.eta_seconds)].filter(Boolean).join(' · ')}</span>
+                    <span className="text-white">
+                      {[speedMb, formatEta(t.eta_seconds)].filter(Boolean).join(' · ')}
+                    </span>
                     <button
                       type="button"
                       disabled={cancellingId === id}
                       onClick={() => handleCancelOrDismiss(id)}
-                      className="px-1.5 py-0.5 rounded bg-white/5 hover:bg-rose-500/20 border border-white/10 text-zinc-300 hover:text-rose-200 transition disabled:opacity-40"
+                      className="px-2 py-0.5 rounded-md dc-docs-card text-zinc-300 hover:border-rose-400/40 hover:text-rose-400 transition disabled:opacity-40"
                     >
                       {cancellingId === id ? '...' : isActive ? 'Cancel' : 'Dismiss'}
                     </button>
@@ -267,7 +283,7 @@ export const AdminTransfersSection: React.FC<AdminTransfersSectionProps> = ({
 
       {/* Pagination Bar */}
       {filtered.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.08] text-xs">
           <span className="text-[11px] font-mono text-zinc-400">
             Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filtered.length)} of{' '}
             {filtered.length} transfers
@@ -277,19 +293,19 @@ export const AdminTransfersSection: React.FC<AdminTransfersSectionProps> = ({
               type="button"
               disabled={safePage <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg dc-docs-panel text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
               <span>Prev</span>
             </button>
-            <span className="px-2.5 py-1.5 rounded-lg bg-[#0d0f12] border border-white/10 text-[11px] font-mono text-zinc-200">
+            <span className="px-2.5 py-1.5 rounded-lg dc-docs-subpanel text-[11px] font-mono text-zinc-300">
               Page {safePage} / {totalPages}
             </span>
             <button
               type="button"
               disabled={safePage >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg dc-docs-panel text-zinc-200 font-semibold transition disabled:opacity-40 disabled:pointer-events-none"
             >
               <span>Next</span>
               <ChevronRight className="w-3.5 h-3.5" />

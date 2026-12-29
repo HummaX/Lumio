@@ -52,9 +52,18 @@ export const AdminAddUserForm: React.FC<AdminAddUserFormProps> = ({ onCreated, o
           setCreating(false);
         }
       }}
-      className="p-3 rounded-xl bg-black/25 border border-white/10 space-y-3"
+      className="p-4 rounded-xl dc-docs-panel space-y-3.5"
     >
-      <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+      <div className="flex items-center justify-between">
+        <span className="text-[10.5px] font-mono uppercase tracking-[0.14em] text-zinc-500">
+          Create New Account
+        </span>
+        <span className="text-[10.5px] font-mono text-zinc-400">
+          Argon2id hashed · role-scoped
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
         <input
           type="text"
           required
@@ -63,7 +72,7 @@ export const AdminAddUserForm: React.FC<AdminAddUserFormProps> = ({ onCreated, o
           value={username}
           onChange={(e) => setUsername(e.target.value)}
           placeholder="Username (e.g. alex)"
-          className="px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+          className="dc-docs-input px-3 py-2 rounded-lg text-xs"
         />
         <input
           type="text"
@@ -71,7 +80,7 @@ export const AdminAddUserForm: React.FC<AdminAddUserFormProps> = ({ onCreated, o
           value={displayName}
           onChange={(e) => setDisplayName(e.target.value)}
           placeholder="Display name (optional)"
-          className="px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+          className="dc-docs-input px-3 py-2 rounded-lg text-xs"
         />
         <input
           type="password"
@@ -80,24 +89,24 @@ export const AdminAddUserForm: React.FC<AdminAddUserFormProps> = ({ onCreated, o
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="Password (min 6 chars)"
-          className="px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-white/40"
+          className="dc-docs-input px-3 py-2 rounded-lg text-xs"
         />
         <select
           value={role}
           onChange={(e) => handleRoleChange(e.target.value as UserRole)}
-          className="px-2.5 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs font-mono text-white focus:outline-none"
+          className="dc-docs-input px-2.5 py-2 rounded-lg text-xs font-mono"
         >
-          <option value="admin" className="bg-zinc-900">admin (Full + Admin)</option>
-          <option value="member" className="bg-zinc-900">member (Stream &amp; Upload)</option>
-          <option value="viewer" className="bg-zinc-900">viewer (Cinema Only)</option>
+          <option value="admin">admin (Full + Admin)</option>
+          <option value="member">member (Stream &amp; Upload)</option>
+          <option value="viewer">viewer (Cinema Only)</option>
         </select>
         <button
           type="submit"
           disabled={creating}
-          className="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
+          className="dc-docs-cta px-3.5 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-50"
         >
           <UserPlus className="w-3.5 h-3.5" />
-          {creating ? 'Adding...' : 'Add User'}
+          <span>{creating ? 'Adding...' : 'Add User'}</span>
         </button>
       </div>
 

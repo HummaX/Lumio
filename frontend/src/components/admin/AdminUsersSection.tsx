@@ -99,7 +99,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
       ) : (
         <div className="space-y-2.5">
           {users.map((u) => (
-            <div key={u.username} className="p-3.5 rounded-xl bg-[#131519]/90 hover:bg-[#191c22] border border-white/10 hover:border-white/20 space-y-2.5 transition">
+            <div key={u.username} className="p-4 rounded-xl dc-docs-panel space-y-3 transition">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3 min-w-0">
                   <UserAvatar avatar={u.avatar} seed={u.username} size="md" rounded="xl" />
@@ -163,11 +163,11 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                         onNotify(err instanceof Error ? err.message : 'Role update failed', 'error');
                       }
                     }}
-                    className="px-2 py-1 rounded-lg bg-black/40 border border-white/15 text-[11px] font-mono text-white"
+                    className="dc-docs-input px-2.5 py-1 rounded-lg text-[11px] font-mono"
                   >
-                    <option value="admin" className="bg-zinc-900">admin</option>
-                    <option value="member" className="bg-zinc-900">member</option>
-                    <option value="viewer" className="bg-zinc-900">viewer</option>
+                    <option value="admin">admin</option>
+                    <option value="member">member</option>
+                    <option value="viewer">viewer</option>
                   </select>
 
                   <button
@@ -309,9 +309,9 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                     value={resetPasswordVal}
                     onChange={(e) => setResetPasswordVal(e.target.value)}
                     placeholder={`New password for @${u.username} (min 6 chars)`}
-                    className="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg bg-black/40 border border-white/15 text-xs text-white placeholder-neutral-500 focus:outline-none"
+                    className="dc-docs-input flex-1 min-w-[200px] px-3 py-1.5 rounded-lg text-xs"
                   />
-                  <button type="submit" className="btn-accent px-3 py-1.5 rounded-lg text-xs font-semibold">
+                  <button type="submit" className="dc-docs-cta px-3.5 py-1.5 rounded-lg text-xs font-bold">
                     Save Password
                   </button>
                 </form>

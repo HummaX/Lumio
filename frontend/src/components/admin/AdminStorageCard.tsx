@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts';
 import { CloudOff, Database, FolderSearch, Loader2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
+import { Theme } from '../../hooks/useTheme';
 import { StorageBreakdown } from '../../types';
 import { formatBytes } from '../../utils/format';
 
@@ -18,6 +19,7 @@ interface StoragePolicyState {
 }
 
 interface AdminStorageCardProps {
+  theme?: Theme;
   storage: StorageBreakdown | null;
   onRefreshStorage: () => Promise<void>;
   onRefreshAll: () => Promise<void>;
@@ -25,15 +27,17 @@ interface AdminStorageCardProps {
   onRequestConfirm: (opts: { title: string; message: string; confirmLabel?: string }) => Promise<boolean>;
 }
 
-const SLICE_COLORS = ['#f06a6a', '#2dd4bf', '#fbbf24'];
+const SLICE_COLORS = ['#e05252', '#0d9488', '#d97706'];
 
 export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
+  theme = 'dark',
   storage,
   onRefreshStorage,
   onRefreshAll,
   onNotify,
   onRequestConfirm,
 }) => {
+  const isLight = theme === 'light';
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [policy, setPolicy] = useState<StoragePolicyState | null>(null);
 
@@ -124,12 +128,14 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
                 </Pie>
                 <RechartsTooltip
                   contentStyle={{
-                    backgroundColor: '#12151c',
-                    border: '1px solid rgba(255,255,255,0.14)',
+                    backgroundColor: isLight ? '#ffffff' : '#12151c',
+                    color: isLight ? '#0f172a' : '#f3f4f6',
+                    border: isLight ? '1px solid #cbd5e1' : '1px solid rgba(255,255,255,0.14)',
                     borderRadius: '10px',
                     fontSize: '11px',
                     fontFamily: 'JetBrains Mono, monospace',
                   }}
+                  itemStyle={{ color: isLight ? '#0f172a' : '#f3f4f6' }}
                   formatter={(_val: unknown, _name: unknown, props: { payload?: { bytes?: number; name?: string } }) => [
                     formatBytes(props?.payload?.bytes || 0),
                     props?.payload?.name || '',

@@ -88,7 +88,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
               <Tooltip.Portal>
                 <Tooltip.Content
                   sideOffset={6}
-                  className="z-50 px-2.5 py-1.5 rounded-lg bg-[#181c24] border border-white/15 text-[11px] font-mono text-zinc-200 shadow-xl"
+                  className="dc-tooltip-content z-50 px-2.5 py-1.5 rounded-lg text-[11px] font-mono shadow-xl"
                 >
                   Open Blueprint, API Workbench &amp; Roadmap
                 </Tooltip.Content>
@@ -111,7 +111,7 @@ export const AdminHeader: React.FC<AdminHeaderProps> = ({
             <Tooltip.Portal>
               <Tooltip.Content
                 sideOffset={6}
-                className="z-50 px-2.5 py-1.5 rounded-lg bg-[#181c24] border border-white/15 text-[11px] font-mono text-zinc-200 shadow-xl"
+                className="dc-tooltip-content z-50 px-2.5 py-1.5 rounded-lg text-[11px] font-mono shadow-xl"
               >
                 Refresh system health, VPN, storage &amp; analytics
               </Tooltip.Content>

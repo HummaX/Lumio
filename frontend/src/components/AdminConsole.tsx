@@ -346,6 +346,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               {section === 'overview' && (
                 <>
                   <AdminKpiCards
+                    theme={theme}
                     health={data.health}
                     healthLoaded={data.healthLoaded}
                     onOpenAiSection={() => setSection('ai')}
@@ -360,6 +361,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       onNotify={onNotify}
                     />
                     <AdminStorageCard
+                      theme={theme}
                       storage={data.storage}
                       onRefreshStorage={data.loadStorage}
                       onRefreshAll={data.refreshAll}
@@ -370,6 +372,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
                   {data.analytics && (
                     <AdminAnalyticsSection
+                      theme={theme}
                       analytics={data.analytics}
                       windowDays={data.analyticsDays}
                       onChangeWindowDays={data.setAnalyticsDays}

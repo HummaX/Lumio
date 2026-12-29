@@ -12,10 +12,12 @@ import {
   YAxis,
 } from 'recharts';
 import { Activity, Database, Globe, Loader2, RefreshCw, RotateCcw, Smartphone, Zap } from 'lucide-react';
+import { Theme } from '../../hooks/useTheme';
 import { PlaybackAnalyticsData } from '../../types';
 import { formatBytes } from '../../utils/format';
 
 interface AdminAnalyticsSectionProps {
+  theme?: Theme;
   analytics: PlaybackAnalyticsData;
   windowDays?: number;
   onChangeWindowDays?: (days: number) => void;
@@ -31,12 +33,26 @@ const WINDOW_CHOICES: Array<{ days: number; label: string }> = [
 ];
 
 export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
+  theme = 'dark',
   analytics,
   windowDays = 7,
   onChangeWindowDays,
   onRefresh,
   onReset,
 }) => {
+  const isLight = theme === 'light';
+  const gridStroke = isLight ? '#dbe3ec' : 'rgba(255,255,255,0.06)';
+  const axisTickColor = isLight ? '#475569' : '#9ca3af';
+  const axisUserColor = isLight ? '#0f172a' : '#e5e7eb';
+  const tealChartColor = isLight ? '#0d9488' : '#2dd4bf';
+  const tooltipStyle = {
+    backgroundColor: isLight ? '#ffffff' : '#12151c',
+    color: isLight ? '#0f172a' : '#f3f4f6',
+    border: isLight ? '1px solid #cbd5e1' : '1px solid rgba(255,255,255,0.14)',
+    borderRadius: '10px',
+    fontSize: '11px',
+    fontFamily: 'JetBrains Mono, monospace',
+  };
   const [resetting, setResetting] = useState(false);
 
   const handleReset = async () => {
@@ -209,28 +225,20 @@ export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
             <div className="h-52 w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <ComposedChart data={dailyData} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" vertical={false} />
-                  <XAxis dataKey="date" tick={{ fill: '#9ca3af', fontSize: 10 }} axisLine={false} tickLine={false} />
-                  <YAxis yAxisId="left" tick={{ fill: '#9ca3af', fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
-                  <YAxis yAxisId="right" orientation="right" tick={{ fill: '#2dd4bf', fontSize: 10 }} axisLine={false} tickLine={false} />
-                  <RechartsTooltip
-                    contentStyle={{
-                      backgroundColor: '#12151c',
-                      border: '1px solid rgba(255,255,255,0.14)',
-                      borderRadius: '10px',
-                      fontSize: '11px',
-                      fontFamily: 'JetBrains Mono, monospace',
-                    }}
-                  />
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
+                  <XAxis dataKey="date" tick={{ fill: axisTickColor, fontSize: 10 }} axisLine={false} tickLine={false} />
+                  <YAxis yAxisId="left" tick={{ fill: axisTickColor, fontSize: 10 }} axisLine={false} tickLine={false} allowDecimals={false} />
+                  <YAxis yAxisId="right" orientation="right" tick={{ fill: tealChartColor, fontSize: 10 }} axisLine={false} tickLine={false} />
+                  <RechartsTooltip contentStyle={tooltipStyle} itemStyle={{ color: isLight ? '#0f172a' : '#f3f4f6' }} />
                   <Bar yAxisId="left" dataKey="plays" name="Plays" fill="#f06a6a" radius={[5, 5, 0, 0]} maxBarSize={26} />
                   <Line
                     yAxisId="right"
                     type="monotone"
                     dataKey="avgStartupMs"
                     name="Avg Startup (ms)"
-                    stroke="#2dd4bf"
+                    stroke={tealChartColor}
                     strokeWidth={2}
-                    dot={{ r: 3, fill: '#2dd4bf' }}
+                    dot={{ r: 3, fill: tealChartColor }}
                   />
                 </ComposedChart>
               </ResponsiveContainer>
@@ -252,27 +260,19 @@ export const AdminAnalyticsSection: React.FC<AdminAnalyticsSectionProps> = ({
                   layout="vertical"
                   margin={{ top: 4, right: 14, left: 6, bottom: 0 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" horizontal={false} />
-                  <XAxis type="number" tick={{ fill: '#9ca3af', fontSize: 10 }} axisLine={false} tickLine={false} unit=" GB" />
+                  <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} horizontal={false} />
+                  <XAxis type="number" tick={{ fill: axisTickColor, fontSize: 10 }} axisLine={false} tickLine={false} unit=" GB" />
                   <YAxis
                     type="category"
                     dataKey="username"
                     width={84}
-                    tick={{ fill: '#e5e7eb', fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
+                    tick={{ fill: axisUserColor, fontSize: 11, fontFamily: 'JetBrains Mono, monospace' }}
                     axisLine={false}
                     tickLine={false}
                   />
-                  <RechartsTooltip
-                    contentStyle={{
-                      backgroundColor: '#12151c',
-                      border: '1px solid rgba(255,255,255,0.14)',
-                      borderRadius: '10px',
-                      fontSize: '11px',
-                      fontFamily: 'JetBrains Mono, monospace',
-                    }}
-                  />
-                  <Bar dataKey="usedGb" name="Counted Quota (GB)" stackId="s" fill="#38bdf8" radius={[0, 4, 4, 0]} maxBarSize={18} />
-                  <Bar dataKey="cachedGb" name="Shared Cache (0 Quota GB)" stackId="s" fill="#2dd4bf" radius={[0, 4, 4, 0]} maxBarSize={18} />
+                  <RechartsTooltip contentStyle={tooltipStyle} itemStyle={{ color: isLight ? '#0f172a' : '#f3f4f6' }} />
+                  <Bar dataKey="usedGb" name="Counted Quota (GB)" stackId="s" fill="#0284c7" radius={[0, 4, 4, 0]} maxBarSize={18} />
+                  <Bar dataKey="cachedGb" name="Shared Cache (0 Quota GB)" stackId="s" fill={tealChartColor} radius={[0, 4, 4, 0]} maxBarSize={18} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

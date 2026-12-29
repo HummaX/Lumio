@@ -1,17 +1,23 @@
 import React from 'react';
 import { Cell, Pie, PieChart, ResponsiveContainer } from 'recharts';
 import { ArrowRight, Clock, Cpu, Database, HardDrive, MemoryStick, Radio, Sparkles } from 'lucide-react';
+import { Theme } from '../../hooks/useTheme';
 import { HealthInfo } from '../../types';
 import { formatBytes, formatUptime } from '../../utils/format';
 
 interface AdminKpiCardsProps {
+  theme?: Theme;
   health: HealthInfo | null;
   healthLoaded: boolean;
   onOpenAiSection?: () => void;
 }
 
 /** Compact Recharts radial ring gauge for live hardware utilization. */
-const RadialRing: React.FC<{ value: number; color: string }> = ({ value, color }) => {
+const RadialRing: React.FC<{ value: number; color: string; isLight: boolean }> = ({
+  value,
+  color,
+  isLight,
+}) => {
   const clamped = Math.min(100, Math.max(0, value));
   const data = [
     { name: 'used', value: clamped || 1 },
@@ -32,22 +38,24 @@ const RadialRing: React.FC<{ value: number; color: string }> = ({ value, color }
             isAnimationActive={false}
           >
             <Cell fill={color} />
-            <Cell fill="rgba(255,255,255,0.08)" />
+            <Cell fill={isLight ? '#e2e8f0' : 'rgba(255,255,255,0.08)'} />
           </Pie>
         </PieChart>
       </ResponsiveContainer>
       <div className="absolute inset-0 flex items-center justify-center">
-        <span className="text-[10px] font-mono font-bold text-zinc-200">{Math.round(clamped)}%</span>
+        <span className="text-[10px] font-mono font-bold text-white">{Math.round(clamped)}%</span>
       </div>
     </div>
   );
 };
 
 export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({
+  theme = 'dark',
   health,
   healthLoaded,
   onOpenAiSection,
 }) => {
+  const isLight = theme === 'light';
   const cpuPct = Number(health?.system?.cpu_percent || 0);
   const ramPct = Number(health?.system?.ram_percent || 0);
   const diskTotal = Number(health?.storage?.total_bytes || 0);
@@ -125,7 +133,7 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({
                 </span>
               </p>
             </div>
-            <RadialRing value={cpuPct} color={cpuColor} />
+            <RadialRing value={cpuPct} color={cpuColor} isLight={isLight} />
           </div>
         </section>
 
@@ -153,7 +161,7 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({
                 </span>
               </p>
             </div>
-            <RadialRing value={ramPct} color={ramColor} />
+            <RadialRing value={ramPct} color={ramColor} isLight={isLight} />
           </div>
         </section>
 
@@ -176,7 +184,7 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({
                 {health?.storage_path || '/data'}
               </p>
             </div>
-            <RadialRing value={diskUsedPct} color={diskColor} />
+            <RadialRing value={diskUsedPct} color={diskColor} isLight={isLight} />
           </div>
         </section>
       </div>

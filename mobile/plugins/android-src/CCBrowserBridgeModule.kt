@@ -123,8 +123,47 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
         return result
     }
 
+    private fun applyHighRefreshRateToWindow(win: android.view.Window) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+            val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                win.context?.display ?: reactContext.currentActivity?.display
+            } else {
+                @Suppress("DEPRECATION")
+                win.windowManager?.defaultDisplay
+            } ?: return
+            val currentMode = display.mode ?: return
+            val supported = display.supportedModes ?: return
+            var bestMode = currentMode
+            for (m in supported) {
+                if (
+                    m.physicalWidth == currentMode.physicalWidth &&
+                    m.physicalHeight == currentMode.physicalHeight &&
+                    m.refreshRate > bestMode.refreshRate
+                ) {
+                    bestMode = m
+                }
+            }
+            val lp = win.attributes ?: return
+            var changed = false
+            if (lp.preferredDisplayModeId != bestMode.modeId) {
+                lp.preferredDisplayModeId = bestMode.modeId
+                changed = true
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && lp.preferredRefreshRate != bestMode.refreshRate) {
+                lp.preferredRefreshRate = bestMode.refreshRate
+                changed = true
+            }
+            if (changed) {
+                win.attributes = lp
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
     private fun applyImmersiveToWindow(win: android.view.Window, isDialog: Boolean, enabled: Boolean) {
         try {
+            applyHighRefreshRateToWindow(win)
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(win, false)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val lp = win.attributes
@@ -518,6 +557,22 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                         win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    @ReactMethod
+    fun enableHighRefreshRate() {
+        try {
+            val activity = reactContext.currentActivity ?: return
+            activity.runOnUiThread {
+                try {
+                    for (win in collectAllAppWindows(activity)) {
+                        applyHighRefreshRateToWindow(win)
                     }
                 } catch (_: Throwable) {
                 }

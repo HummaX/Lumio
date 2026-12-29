@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
-import { Animated, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
 import { ArrowDownToLine, Cloud, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
@@ -205,7 +205,25 @@ export default function App() {
   const [minimizedPlayer, setMinimizedPlayer] = useState<PlayerLaunchRequest | null>(null);
   const [externalBrowserNav, setExternalBrowserNav] = useState<{ url: string; nonce: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [downloadCloudPrompt, setDownloadCloudPrompt] = useState<{
+    url: string;
+    title: string;
+    headers?: Record<string, string>;
+    saving?: boolean;
+  } | null>(null);
   const [readyBanner, setReadyBanner] = useState<{ videoId: string; title: string } | null>(null);
+  useEffect(() => {
+    nativeBrowserBridge.enableHighRefreshRate();
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') nativeBrowserBridge.enableHighRefreshRate();
+    });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!downloadCloudPrompt || downloadCloudPrompt.saving) return;
+    const t = setTimeout(() => setDownloadCloudPrompt(null), 9000);
+    return () => clearTimeout(t);
+  }, [downloadCloudPrompt]);
   useEffect(() => {
     if (!readyBanner) return;
     const t = setTimeout(() => setReadyBanner(null), 6000);
@@ -563,7 +581,13 @@ export default function App() {
     ) => {
       try {
         await downloadManager.startDownload(url, title, headers);
-        notify(`Downloading "${title}"`);
+        const serverBase = getServerUrl().replace(/\/+$/, '');
+        const isExternal = /^https?:\/\//i.test(url) && (!serverBase || !url.startsWith(serverBase));
+        if (isExternal) {
+          setDownloadCloudPrompt({ url, title, headers, saving: false });
+        } else {
+          notify(`Downloading "${title}"`);
+        }
         if (opts?.switchToDownloads === true) {
           setDownloadsNavRequest({ subTab: 'phone', nonce: Date.now() });
           switchTab('downloads');
@@ -574,6 +598,23 @@ export default function App() {
     },
     [notify, switchTab]
   );
+
+  const handleSavePromptToCloud = useCallback(async () => {
+    if (!downloadCloudPrompt || downloadCloudPrompt.saving) return;
+    const target = downloadCloudPrompt;
+    setDownloadCloudPrompt((prev) => (prev ? { ...prev, saving: true } : null));
+    try {
+      const cookieStr = await nativeBrowserBridge.getCookiesForUrl(target.url).catch(() => '');
+      const mergedHeaders: Record<string, string> = { ...(target.headers || {}) };
+      if (cookieStr) mergedHeaders.Cookie = cookieStr;
+      await api.ingestUrl(target.url, target.title, mergedHeaders, { isHidden: canVault });
+      setDownloadCloudPrompt(null);
+      notify(canVault ? 'Saved to Private Vault' : 'Saved to Server Cloud');
+    } catch (err: unknown) {
+      setDownloadCloudPrompt(null);
+      notify(err instanceof Error ? err.message : 'Save to cloud failed');
+    }
+  }, [downloadCloudPrompt, canVault, notify]);
 
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>
@@ -895,6 +936,46 @@ export default function App() {
           />
         )}
 
+        {/* Instant Save-to-Cloud Action Bar when a phone download starts */}
+        {downloadCloudPrompt && !playerRequest && (
+          <View
+            style={[
+              styles.dlCloudBar,
+              { bottom: minimizedPlayer ? 142 : 82 },
+            ]}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={styles.dlCloudEyebrow}>DOWNLOADING TO PHONE</Text>
+              <Text numberOfLines={1} style={styles.dlCloudTitle}>
+                {downloadCloudPrompt.title}
+              </Text>
+            </View>
+            <TouchableOpacity
+              disabled={downloadCloudPrompt.saving}
+              onPress={handleSavePromptToCloud}
+              activeOpacity={0.85}
+              style={styles.dlCloudBtn}
+            >
+              {downloadCloudPrompt.saving ? (
+                <ActivityIndicator size="small" color="#090a0c" />
+              ) : (
+                <Cloud size={13} color="#090a0c" />
+              )}
+              <Text style={styles.dlCloudBtnText}>
+                {downloadCloudPrompt.saving ? 'Saving...' : 'Save to Cloud'}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setDownloadCloudPrompt(null)}
+              hitSlop={8}
+              style={styles.readyDismissBtn}
+              accessibilityLabel="Dismiss download banner"
+            >
+              <X size={15} color="#a1a1aa" />
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Subtle Floating Toast */}
         {toast && (
           <FloatingToast text={toast} hasMiniPlayer={Boolean(minimizedPlayer && !playerRequest)} />
@@ -1048,6 +1129,39 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 6 },
   },
   toastText: { color: '#f4f6f8', fontSize: 12, fontFamily: FONTS.semibold },
+  dlCloudBar: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 62,
+    backgroundColor: 'rgba(18,21,28,0.97)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.48)',
+    borderRadius: 18,
+    paddingLeft: 14,
+    paddingRight: 10,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    elevation: 14,
+    shadowColor: '#000000',
+    shadowOpacity: 0.62,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+  },
+  dlCloudEyebrow: { color: '#38bdf8', fontSize: 9.5, fontFamily: FONTS.extrabold, letterSpacing: 0.6 },
+  dlCloudTitle: { color: '#f8fafc', fontSize: 12.5, fontFamily: FONTS.bold },
+  dlCloudBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#c4b5fd',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  dlCloudBtnText: { color: '#090a0c', fontSize: 11, fontFamily: FONTS.extrabold },
   readyBanner: {
     position: 'absolute',
     top: 10,

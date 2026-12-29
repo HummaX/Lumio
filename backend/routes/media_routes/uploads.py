@@ -46,10 +46,14 @@ async def upload_local_media(
     request: Request,
     file: UploadFile = File(...),
     folder_path: str = Form(""),
+    is_hidden: bool = Form(False),
     current_user: Dict[str, Any] = Depends(get_current_user),
 ) -> Dict[str, Any]:
-    """Upload a video file directly from browser drag-and-drop into local storage."""
+    """Upload a video file directly from browser drag-and-drop or mobile offline downloads into storage."""
+    from backend.auth import user_has_permission
+
     _assert_can_write(current_user)
+    effective_hidden = bool(is_hidden) and user_has_permission(current_user, "vault")
     app_settings = _get_settings(request)
     try:
         content_len = max(0, int(request.headers.get("content-length") or 0))
@@ -87,6 +91,7 @@ async def upload_local_media(
         "owner_username": current_user["username"],
         "title": Path(raw_name).stem,
         "source": "UPLOAD",
+        "is_hidden": effective_hidden,
         "status": "DOWNLOADING",
         "stage": "Receiving uploaded file",
         "downloaded_bytes": 0,
@@ -140,6 +145,7 @@ async def upload_local_media(
         file_size_bytes=written,
         status="LOCAL_READY",
         folder_path=clean_folder,
+        is_hidden=effective_hidden,
         owner_username=current_user["username"],
         media_type=parsed_meta.get("media_type"),
         series_name=parsed_meta.get("series_name"),
@@ -157,6 +163,7 @@ async def upload_local_media(
         "owner_username": current_user["username"],
         "title": raw_stem,
         "source": "UPLOAD",
+        "is_hidden": effective_hidden,
     }
     await broker.enqueue_job(
         "extract_metadata",

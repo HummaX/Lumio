@@ -38,6 +38,7 @@ interface CCBrowserBridgeNative {
   generateVideoThumbnail?(fileUri: string, outputPath: string): Promise<string>;
   setKeepScreenOn?(enabled: boolean): void;
   setImmersiveMode?(enabled: boolean): void;
+  enableHighRefreshRate?(): void;
   setWebViewsPaused?(paused: boolean): void;
   updateDownloadService?(
     activeCount: number,
@@ -190,6 +191,14 @@ export const nativeBrowserBridge = {
   setImmersiveMode(enabled: boolean): void {
     try {
       nativeBridge?.setImmersiveMode?.(Boolean(enabled));
+    } catch {
+      // ignore when native module is absent
+    }
+  },
+
+  enableHighRefreshRate(): void {
+    try {
+      nativeBridge?.enableHighRefreshRate?.();
     } catch {
       // ignore when native module is absent
     }

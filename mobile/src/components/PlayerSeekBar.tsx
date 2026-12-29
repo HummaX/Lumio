@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Image, PanResponder, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Image, PanResponder, StyleSheet, Text, View } from 'react-native';
 import { formatDuration } from '../utils/format';
 import { computeScrubRatio } from '../utils/playerGestures';
 import { findSpriteCueAt, SpriteCue } from '../utils/spriteParser';
@@ -97,10 +97,23 @@ const PlayerSeekBarInner: React.FC<PlayerSeekBarProps> = ({
     return findSpriteCueAt(spriteCues, scrubTimeSec);
   }, [isDragging, spriteCues, scrubTimeSec]);
 
+  const lastRatioRef = useRef(0);
   useEffect(() => {
     if (isDraggingRef.current) return;
     if (Date.now() < settleUntilRef.current) return;
-    progressAnim.setValue(liveRatio);
+    const delta = liveRatio - lastRatioRef.current;
+    lastRatioRef.current = liveRatio;
+    if (delta > 0 && delta < 0.05) {
+      Animated.timing(progressAnim, {
+        toValue: liveRatio,
+        duration: 85,
+        easing: Easing.linear,
+        useNativeDriver: true,
+      }).start();
+    } else {
+      progressAnim.stopAnimation();
+      progressAnim.setValue(liveRatio);
+    }
   }, [liveRatio, progressAnim]);
 
   const applyRatio = (ratio: number) => {

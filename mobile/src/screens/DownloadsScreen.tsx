@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   RefreshControl,
@@ -13,8 +14,10 @@ import { Image } from 'expo-image';
 import {
   Bell,
   Captions,
+  Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
   CloudDownload,
   Download,
   Film,
@@ -28,8 +31,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { PlayerLaunchRequest } from '../types';
+import { LocalDownloadItem, PlayerLaunchRequest } from '../types';
 import { api } from '../services/api';
+import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
+import { getServerUrl } from '../services/serverConfig';
 import { ServerNotificationsModal } from '../components/ServerNotificationsModal';
 import { useDownloads } from '../services/downloadManager';
 import {
@@ -75,6 +80,8 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
   const [notifOpen, setNotifOpen] = useState(false);
   const [unreadNotifs, setUnreadNotifs] = useState(0);
   const [refreshingQueue, setRefreshingQueue] = useState(false);
+  const [savingCloudIds, setSavingCloudIds] = useState<Record<string, boolean>>({});
+  const [savedCloudIds, setSavedCloudIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (initialSubTab) {
@@ -211,6 +218,38 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
     }
   };
 
+  const handleSaveDownloadToCloud = useCallback(
+    async (item: LocalDownloadItem) => {
+      if (savingCloudIds[item.id] || savedCloudIds[item.id]) return;
+      setSavingCloudIds((prev) => ({ ...prev, [item.id]: true }));
+      try {
+        if (item.status === 'completed' && item.fileUri) {
+          await api.uploadLocalFile(item.fileUri, item.title, { isHidden: canVault });
+          setSavedCloudIds((prev) => ({ ...prev, [item.id]: true }));
+          loadServerTransfers();
+          onNotify(canVault ? 'Uploaded to Private Vault' : 'Saved to Server Cloud');
+        } else if (item.url && /^https?:\/\//i.test(item.url)) {
+          const cookieStr = await nativeBrowserBridge.getCookiesForUrl(item.url).catch(() => '');
+          const mergedHeaders: Record<string, string> = { ...(item.headers || {}) };
+          if (cookieStr) mergedHeaders.Cookie = cookieStr;
+          await api.ingestUrl(item.url, item.title, mergedHeaders, { isHidden: canVault });
+          setSavedCloudIds((prev) => ({ ...prev, [item.id]: true }));
+          loadServerTransfers();
+          onNotify(canVault ? 'Queued to Private Vault' : 'Queued in Cloud Queue');
+        } else {
+          onNotify('Cannot save this item to cloud');
+        }
+      } catch (err: unknown) {
+        onNotify(err instanceof Error ? err.message : 'Save to cloud failed');
+      } finally {
+        setSavingCloudIds((prev) => ({ ...prev, [item.id]: false }));
+      }
+    },
+    [savingCloudIds, savedCloudIds, canVault, loadServerTransfers, onNotify]
+  );
+
+  const serverBaseNorm = getServerUrl().replace(/\/+$/, '');
+
   return (
     <View style={styles.root}>
       {/* Compact Editorial Header + Segmented Pill Switcher */}
@@ -327,6 +366,10 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
           data={localItems}
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews
           ListHeaderComponent={
             localItems.length > 0 ? (
               <View style={styles.summaryBanner}>
@@ -525,6 +568,38 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
                       <Text style={styles.primaryPillText}>Retry</Text>
                     </TouchableOpacity>
                   )}
+                  {!item.videoId &&
+                    item.status !== 'failed' &&
+                    (!serverBaseNorm || !item.url.startsWith(serverBaseNorm)) && (
+                      <TouchableOpacity
+                        disabled={Boolean(savingCloudIds[item.id] || savedCloudIds[item.id])}
+                        onPress={() => handleSaveDownloadToCloud(item)}
+                        style={[
+                          styles.cloudSavePill,
+                          savedCloudIds[item.id] && styles.cloudSavedPill,
+                        ]}
+                      >
+                        {savingCloudIds[item.id] ? (
+                          <ActivityIndicator size="small" color="#c4b5fd" />
+                        ) : savedCloudIds[item.id] ? (
+                          <Check size={13} color="#6ee7b7" />
+                        ) : (
+                          <Cloud size={13} color="#c4b5fd" />
+                        )}
+                        <Text
+                          style={[
+                            styles.cloudSavePillText,
+                            savedCloudIds[item.id] && { color: '#6ee7b7' },
+                          ]}
+                        >
+                          {savingCloudIds[item.id]
+                            ? 'Saving...'
+                            : savedCloudIds[item.id]
+                            ? 'Saved to Cloud'
+                            : 'Save to Cloud'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                   <TouchableOpacity
                     onPress={() =>
                       Alert.alert('Delete Offline Download', `Remove "${item.title}" from phone storage?`, [
@@ -547,6 +622,10 @@ export const DownloadsScreen: React.FC<DownloadsScreenProps> = React.memo(({
           data={compiledServerTransfers}
           keyExtractor={(item, idx) => item.id || item.videoIds?.[0] || String(idx)}
           contentContainerStyle={styles.listContent}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews
           refreshControl={
             <RefreshControl
               refreshing={refreshingQueue}
@@ -1128,6 +1207,22 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.18)',
   },
   secondaryPillText: { color: '#e4e4e7', fontSize: 11, fontWeight: '600' },
+  cloudSavePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: 'rgba(139,92,246,0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(167,139,250,0.42)',
+  },
+  cloudSavedPill: {
+    backgroundColor: 'rgba(16,185,129,0.14)',
+    borderColor: 'rgba(52,211,153,0.42)',
+  },
+  cloudSavePillText: { color: '#ddd6fe', fontSize: 11, fontWeight: '700' },
   clearBtn: {
     alignSelf: 'flex-end',
     paddingHorizontal: 12,

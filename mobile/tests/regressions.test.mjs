@@ -351,3 +351,35 @@ test('Regression: Mobile auth persists rotating refresh token and deduplicates c
   assert.match(apiSrc, /const refreshed = await tryRefreshMobileToken\(\);[\s\S]*?return request<T>\(path, options, true\);/, 'api.ts must retry once after successful refresh');
   assert.match(apiSrc, /\/api\/auth\/logout[\s\S]*?refresh_token:\s*refreshTok/, 'api.ts logout must send refresh_token for server-side revocation');
 });
+
+test('Regression: Offline videos play locally without internet loading telemetry, 120Hz refresh rate is unlocked, and Save to Cloud lives on downloads', () => {
+  const player = readMobileFile('src/components/CinemaVideoPlayer.tsx');
+  assert.match(player, /const showCornerTelemetry =\s*!isLocalFile/, 'Offline local videos must never show network corner telemetry');
+  assert.match(player, /const effectiveBufferedSec = isLocalFile\s*\?\s*displayDuration/, 'Offline local videos must treat full duration as locally available');
+  assert.match(player, /isBuffering=\{isLocalFile \? false : isBuffering\}/, 'Offline local videos must never render buffering spinner');
+
+  const hud = readMobileFile('src/components/player/PlayerHudOverlay.tsx');
+  assert.match(hud, /!isLocalFile && \(request\.isCloudStream \|\| isBuffering\)/, 'PlayerHudOverlay must hide % loaded text on offline local files');
+
+  const engine = readMobileFile('src/components/player/usePlayerEngine.ts');
+  assert.match(engine, /minBufferForPlayback:\s*0\.1/, 'Local offline files must use minimal instant-start disk buffer');
+  assert.match(engine, /if \(isLocalFileRef\.current\) \{[\s\S]*?setClientSpeedBps/, 'Local offline files must not compute fake network speed');
+
+  const nativeKotlin = fs.readFileSync(
+    path.join(SRC_ROOT, '..', 'plugins', 'android-src', 'CCBrowserBridgeModule.kt'),
+    'utf8'
+  );
+  assert.match(nativeKotlin, /fun enableHighRefreshRate\(/, 'Android bridge must expose enableHighRefreshRate for 120Hz displays');
+  assert.match(nativeKotlin, /preferredDisplayModeId/, 'Android bridge must select highest supported Display.Mode refresh rate');
+
+  const appSrc = readMobileFile('src/App.tsx');
+  assert.match(appSrc, /nativeBrowserBridge\.enableHighRefreshRate\(\)/, 'App.tsx must enable high refresh rate on mount/resume');
+  assert.match(appSrc, /downloadCloudPrompt[\s\S]*?Save to Cloud/, 'App.tsx must show Save to Cloud action when a phone download starts');
+
+  const detected = readMobileFile('src/components/browser/DetectedVideosSheet.tsx');
+  assert.doesNotMatch(detected, /onSaveVideoToCloud\(item, false\)/, 'DetectedVideosSheet must not show per-item Cloud button on sniffed rows');
+
+  const downloads = readMobileFile('src/screens/DownloadsScreen.tsx');
+  assert.match(downloads, /handleSaveDownloadToCloud/, 'DownloadsScreen must expose Save to Cloud on active/completed phone downloads');
+  assert.match(downloads, /api\.uploadLocalFile\(/, 'Completed phone downloads must upload the verified local file to server');
+});

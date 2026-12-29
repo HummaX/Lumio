@@ -21,6 +21,8 @@ interface PlayerHudOverlayProps {
   isLandscape?: boolean;
   compact?: boolean;
   isPlaying: boolean;
+  isLocalFile?: boolean;
+  isBuffering?: boolean;
   displayTime: number;
   displayDuration: number;
   effectiveBufferedSec: number;
@@ -64,6 +66,8 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
   isLandscape = true,
   compact = false,
   isPlaying,
+  isLocalFile = false,
+  isBuffering = false,
   displayTime,
   displayDuration,
   effectiveBufferedSec,
@@ -214,7 +218,7 @@ export const PlayerHudOverlay: React.FC<PlayerHudOverlayProps> = ({
 
             <Text numberOfLines={1} style={[styles.timeText, isNarrow && styles.timeTextCompact]}>
               {formatDuration(displayTime) || '0:00'} / {formatDuration(displayDuration) || '0:00'}
-              {!isNarrow && displayDuration > 0 ? ` · ${loadedPct}%` : ''}
+              {!isLocalFile && (request.isCloudStream || isBuffering) && !isNarrow && displayDuration > 0 ? ` · ${loadedPct}%` : ''}
             </Text>
           </View>
 

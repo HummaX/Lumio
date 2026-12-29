@@ -376,8 +376,39 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
     if (!resolvedSubtitleSource) return;
     let cancelled = false;
     let loadedFromCache = false;
+    if (request?.isLocalFile) {
+      // Offline files prioritize instant local cache; only check server silently if no cached transcript was found
+      loadCachedTranscript(resolvedSubtitleSource.sourceType, resolvedSubtitleSource.sourceId, {
+        allowOfflineVault: true,
+      })
+        .then((cached) => {
+          if (cancelled || !mountedRef.current) return;
+          if (cached && cached.tracks.length > 0) {
+            loadedFromCache = true;
+            setAiSubtitleTracks(cached.tracks);
+            const first = cached.tracks[0];
+            const firstCues = cached.cuesByTrack[first.track_id];
+            if (firstCues && firstCues.length > 0) {
+              setSelectedSubtitleTrack(null);
+              setSelectedAiSubtitleId(first.track_id);
+              setAiCaptionsEnabled(true);
+              setSubtitleCues(
+                firstCues.map((c) => ({
+                  start: c.start_ms / 1000,
+                  end: c.end_ms / 1000,
+                  text: c.text,
+                }))
+              );
+            }
+          }
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
     loadCachedTranscript(resolvedSubtitleSource.sourceType, resolvedSubtitleSource.sourceId, {
-      allowOfflineVault: Boolean(request?.isLocalFile),
+      allowOfflineVault: false,
     })
       .then((cached) => {
         if (cancelled || !mountedRef.current || !cached || cached.tracks.length === 0) return;
@@ -478,19 +509,35 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
   if (!request) return null;
 
+  const isLocalFile = Boolean(request.isLocalFile) || /^(?:file|content):\/\//i.test(resolvedUri || request.uri || '');
   const effectiveAudioTracks = serverSyncedTracks?.audio?.length ? serverSyncedTracks.audio : request.audioTracks || [];
   const effectiveSubtitleTracks = serverSyncedTracks?.subs?.length ? serverSyncedTracks.subs : request.subtitleTracks || [];
   const aspect = ASPECT_OPTIONS[aspectIdx];
   const canOpenTrackMenu = Boolean(
     aiSubtitleTracks.length > 0 ||
-      (!request.isLocalFile && Boolean(request.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0))
+      (!isLocalFile && Boolean(request.videoId || effectiveAudioTracks.length > 0 || effectiveSubtitleTracks.length > 0))
   );
-  const effectiveBufferedSec = hlsSessionId ? streamOffsetSec + bufferedTime : bufferedTime;
-  const bufferedAheadSec = Math.max(0, bufferedTime - currentTime);
-  const loadedPct = displayDuration > 0 ? Math.min(100, Math.max(0, Math.round((effectiveBufferedSec / displayDuration) * 100))) : 0;
-  const effectiveSpeedBps = fetchStats.speedBps > 0 ? fetchStats.speedBps : clientSpeedBps;
-  const driveSpeedStr = formatSpeed(effectiveSpeedBps);
+  const effectiveBufferedSec = isLocalFile
+    ? displayDuration
+    : hlsSessionId
+      ? streamOffsetSec + bufferedTime
+      : bufferedTime;
+  const bufferedAheadSec = isLocalFile ? Math.max(0, displayDuration - displayTime) : Math.max(0, bufferedTime - currentTime);
+  const loadedPct = isLocalFile
+    ? 100
+    : displayDuration > 0
+      ? Math.min(100, Math.max(0, Math.round((effectiveBufferedSec / displayDuration) * 100)))
+      : 0;
+  const effectiveSpeedBps = isLocalFile ? 0 : fetchStats.speedBps > 0 ? fetchStats.speedBps : clientSpeedBps;
+  const driveSpeedStr = isLocalFile ? '' : formatSpeed(effectiveSpeedBps);
   const drivePillText = fetchStats.fetching && driveSpeedStr ? `Drive · ${driveSpeedStr}` : bufferedAheadSec >= 1 ? `Drive · ${Math.round(bufferedAheadSec)}s` : 'Google Drive';
+  const showCornerTelemetry =
+    !isLocalFile &&
+    !portraitSplit &&
+    !serverFetch.active &&
+    !locked &&
+    (request.isCloudStream ? hudVisible || isBuffering : isBuffering) &&
+    (Boolean(driveSpeedStr) || loadedPct > 0);
 
   const handleBackPress = () => {
     if (transcriptOpen) {
@@ -527,11 +574,11 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             <View style={StyleSheet.absoluteFill} {...gestures.panResponder.panHandlers} />
 
             <PlayerServerFetchOverlay
-              request={request} serverFetch={serverFetch} hudBanner={hudBanner} isBuffering={isBuffering}
+              request={request} serverFetch={serverFetch} hudBanner={hudBanner} isBuffering={isLocalFile ? false : isBuffering}
               switchingAudio={switchingAudio}
               driveTelemetryText={formatDriveFetchTelemetry({ speedBps: effectiveSpeedBps, bufferedAheadSec, cachedBytes: fetchStats.cachedBytes, activeWorkers: fetchStats.activeWorkers })}
               bufferedAheadSec={bufferedAheadSec} boost2x={boost2x} skipRipple={skipRipple}
-              showCornerTelemetry={!portraitSplit && !serverFetch.active && !locked && (hudVisible || isBuffering) && (Boolean(driveSpeedStr) || loadedPct > 0)}
+              showCornerTelemetry={showCornerTelemetry}
               hudVisible={hudVisible} locked={locked} driveSpeedStr={driveSpeedStr} loadedPct={loadedPct}
               onClose={onClose} onRetryFetch={() => setFetchAttempt((n) => n + 1)}
               onStreamDirectly={(uri) => { setDirectFallback(true); setServerFetch(EMPTY_SERVER_FETCH); setIsBuffering(true); setResolvedUri(uri); }}
@@ -540,6 +587,7 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
 
             <PlayerHudOverlay
               request={request} hudOpacity={hudOpacity} locked={locked} hudVisible={hudVisible} isLandscape={isLandscape} compact={portraitSplit} isPlaying={isPlaying}
+            isLocalFile={isLocalFile} isBuffering={isLocalFile ? false : isBuffering}
             displayTime={displayTime} displayDuration={displayDuration} effectiveBufferedSec={effectiveBufferedSec}
             loadedPct={loadedPct} drivePillText={drivePillText} spriteCues={spriteCues} spriteHeaders={spriteHeaders}
             speechMarkers={speechMarkers}

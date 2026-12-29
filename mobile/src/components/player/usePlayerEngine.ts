@@ -75,7 +75,7 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
     setDimsReady(false);
     const fallbackTimer = setTimeout(() => {
       if (!cancelled) setDimsReady(true);
-    }, 220);
+    }, 85);
     nativeBrowserBridge
       .getVideoDimensions(activeUri)
       .then((dims) => {
@@ -200,14 +200,21 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
 
   const player = useVideoPlayer(videoSource, (inst) => {
     inst.loop = false;
-    inst.timeUpdateEventInterval = 0.25;
+    inst.timeUpdateEventInterval = 0.08;
     try {
-      inst.bufferOptions = {
-        preferredForwardBufferDuration: 60,
-        minBufferForPlayback: 1.0,
-        maxBufferBytes: 64 * 1024 * 1024,
-        prioritizeTimeOverSizeThreshold: false,
-      };
+      inst.bufferOptions = isLocalFileRef.current
+        ? {
+            preferredForwardBufferDuration: 12,
+            minBufferForPlayback: 0.1,
+            maxBufferBytes: 24 * 1024 * 1024,
+            prioritizeTimeOverSizeThreshold: true,
+          }
+        : {
+            preferredForwardBufferDuration: 60,
+            minBufferForPlayback: 1.0,
+            maxBufferBytes: 64 * 1024 * 1024,
+            prioritizeTimeOverSizeThreshold: false,
+          };
     } catch {
       // ignore if platform does not support bufferOptions
     }
@@ -254,7 +261,7 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
         }
         p.setIsBuffering(false);
         const curReq = p.requestRef.current;
-        if (curReq?.videoId && !p.startupReportedRef.current) {
+        if (curReq?.videoId && !isLocalFileRef.current && !p.startupReportedRef.current) {
           p.startupReportedRef.current = true;
           api
             .reportPlaybackTelemetry({
@@ -326,7 +333,7 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
           p.bufferShowTimerRef.current = null;
         }
         p.setIsBuffering(false);
-        if (curReq?.videoId) {
+        if (curReq?.videoId && !isLocalFileRef.current) {
           api.reportPlaybackTelemetry({ video_id: curReq.videoId, error_message: 'Android player error', quality: 'source', platform: 'android' }).catch(() => {});
         }
         if (curReq?.onFallbackToWebPlayer && !p.startupReportedRef.current) {
@@ -349,6 +356,16 @@ export function usePlayerEngine(p: UsePlayerEngineParams) {
         p.setCurrentTime(nextSec);
       }
       if (player.duration > 0 && Math.abs(player.duration - p.durationRef.current) > 0.5) p.setDuration(player.duration);
+      // Offline/local files play straight from phone storage: never fake network speed or partial buffered progress
+      if (isLocalFileRef.current) {
+        const localDur = player.duration > 0 ? player.duration : p.displayDurationRef.current;
+        if (localDur > 0 && Math.abs(localDur - p.lastCommittedBufRef.current) >= 0.5) {
+          p.lastCommittedBufRef.current = localDur;
+          p.setBufferedTime(localDur);
+        }
+        p.setClientSpeedBps((prev) => (prev > 0 ? 0 : prev));
+        return;
+      }
       const bufPos = Math.max(0, Number(ev.bufferedPosition || 0));
       if (Math.abs(bufPos - p.lastCommittedBufRef.current) >= 0.5) {
         p.lastCommittedBufRef.current = bufPos;

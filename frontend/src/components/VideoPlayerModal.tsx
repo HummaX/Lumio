@@ -37,6 +37,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   const audioRef = useRef<HTMLAudioElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const seekbarRef = useRef<HTMLDivElement>(null);
+  const seekFillRef = useRef<HTMLDivElement>(null);
   const settingsRef = useRef<HTMLDivElement>(null);
 
   const [isPlaying, setIsPlaying] = useState(false);
@@ -267,6 +268,32 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
   }, [hoverPreview, mediaData.spriteCues]);
 
   const effectivePct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+
+  // High-refresh-rate (60/120/240Hz) GPU seekbar glide without React re-renders
+  useEffect(() => {
+    const fillEl = seekFillRef.current;
+    if (!fillEl) return;
+    if (!isPlaying || !hudVisible || duration <= 0) {
+      fillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, effectivePct / 100))})`;
+      return;
+    }
+    let rafId = 0;
+    const tick = () => {
+      const vid = videoRef.current;
+      if (vid && !draggingSeekRef.current) {
+        const isHls = hlsState.playbackModeRef.current === 'hls';
+        const cur = isHls ? hlsState.hlsOffsetRef.current + (vid.currentTime || 0) : vid.currentTime || 0;
+        const dur = durationRef.current > 0 ? durationRef.current : vid.duration || 0;
+        if (dur > 0 && Number.isFinite(dur)) {
+          const ratio = Math.max(0, Math.min(1, cur / dur));
+          fillEl.style.transform = `scaleX(${ratio})`;
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [isPlaying, hudVisible, duration, effectivePct, hlsState.playbackModeRef, hlsState.hlsOffsetRef]);
   const streamUrl = mediaData.signedReady ? mediaData.signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id) : undefined;
   const directVideoSrc = hlsState.playbackMode === 'direct' ? streamUrl : undefined;
   const startOffset = resumeSeconds > 0 ? resumeSeconds : Number(activeVideo.last_position_seconds || 0);
@@ -417,7 +444,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
         hudVisible={hudVisible} isPlaying={isPlaying} isMuted={isMuted} volume={volume}
         currentTime={currentTime} duration={duration} bufferedPct={bufferedPct} effectivePct={effectivePct}
         hoverPreview={hoverPreview} matchedCue={matchedCue} spriteReady={mediaData.spriteReady}
-        seekbarRef={seekbarRef} draggingSeekRef={draggingSeekRef} settingsRef={settingsRef}
+        seekbarRef={seekbarRef} seekFillRef={seekFillRef} draggingSeekRef={draggingSeekRef} settingsRef={settingsRef}
         settingsOpen={settingsOpen} hasNonDefaultTrack={hasNonDefaultTrack}
         playbackMode={hlsState.playbackMode} hlsQuality={hlsState.hlsSession?.quality}
         selectedQuality={hlsState.selectedQuality} signedUrls={mediaData.signedUrls}

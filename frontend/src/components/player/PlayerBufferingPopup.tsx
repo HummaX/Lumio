@@ -54,13 +54,14 @@ export const PlayerBufferingPopup: React.FC<PlayerBufferingPopupProps> = ({
       setStreamStatus(null);
       return;
     }
-    if (!hasPlayedOnce) {
+    if (!hasPlayedOnce && (isCloudStream || playbackMode === 'hls')) {
       setVisible(true);
       return;
     }
-    const timer = window.setTimeout(() => setVisible(true), 250);
+    const delayMs = !hasPlayedOnce ? 240 : 250;
+    const timer = window.setTimeout(() => setVisible(true), delayMs);
     return () => window.clearTimeout(timer);
-  }, [isBuffering, hasPlayedOnce]);
+  }, [isBuffering, hasPlayedOnce, isCloudStream, playbackMode]);
 
   useEffect(() => {
     if (!isBuffering) return;

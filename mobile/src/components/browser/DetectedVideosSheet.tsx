@@ -1,7 +1,7 @@
 import React from 'react';
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LumioModal } from '../ui/LumioModal';
-import { CircleCheck, Cloud, Download, Play, X } from 'lucide-react-native';
+import { Cloud, Download, Play, X } from 'lucide-react-native';
 import { useAndroidSafeInsets } from '../../utils/safeArea';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../../types';
 import { api } from '../../services/api';
@@ -131,21 +131,6 @@ export const DetectedVideosSheet: React.FC<DetectedVideosSheetProps> = ({
                   >
                     <Play size={14} color="#f4f4f5" />
                     <Text style={mStyles.mediaSecondaryBtnText}>Play</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={mStyles.mediaSecondaryBtn}
-                    disabled={isSaving || isSaved}
-                    onPress={() => onSaveVideoToCloud(item, false)}
-                  >
-                    {isSaving ? (
-                      <ActivityIndicator size="small" color="#34d399" />
-                    ) : isSaved ? (
-                      <CircleCheck size={14} color="#34d399" />
-                    ) : (
-                      <Cloud size={14} color="#e5e7eb" />
-                    )}
-                    <Text style={mStyles.mediaSecondaryBtnText}>{isSaved ? 'Saved' : 'Cloud'}</Text>
                   </TouchableOpacity>
                 </View>
               </View>

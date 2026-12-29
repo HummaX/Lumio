@@ -1,4 +1,5 @@
 import { Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system';
 import {
   CatalogItem,
   CatalogStream,
@@ -615,6 +616,59 @@ export const api = {
         folder_path: opts?.folderPath || undefined,
       }),
     });
+  },
+
+  async uploadLocalFile(
+    fileUri: string,
+    title?: string,
+    opts?: { isHidden?: boolean; folderPath?: string }
+  ): Promise<{ status: string; video?: VideoItem }> {
+    const doUpload = async () => {
+      const base = getServerUrl().replace(/\/+$/, '');
+      const token = getAuthToken();
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'X-Client-Id': getPersistentDeviceId(),
+        'X-Device-Name': getAsciiDeviceHeader(),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      };
+      return FileSystem.uploadAsync(`${base}/api/media/upload`, fileUri, {
+        httpMethod: 'POST',
+        uploadType: FileSystem.FileSystemUploadType.MULTIPART,
+        fieldName: 'file',
+        headers,
+        parameters: {
+          folder_path: opts?.folderPath || '',
+          is_hidden: opts?.isHidden ? 'true' : 'false',
+        },
+      });
+    };
+
+    let res = await doUpload();
+    if (res.status === 401) {
+      const refreshed = await tryRefreshMobileToken();
+      if (refreshed) {
+        res = await doUpload();
+      } else {
+        await clearAuthSession();
+        if (_onUnauthorized) _onUnauthorized();
+      }
+    }
+    if (res.status < 200 || res.status >= 300) {
+      let detail = `Upload failed (HTTP ${res.status})`;
+      try {
+        const parsed = JSON.parse(res.body || '{}');
+        if (parsed && typeof parsed.detail === 'string') detail = parsed.detail;
+      } catch {
+        // non-json error
+      }
+      throw new Error(detail);
+    }
+    try {
+      return JSON.parse(res.body || '{}') as { status: string; video?: VideoItem };
+    } catch {
+      return { status: 'uploaded' };
+    }
   },
 
   async getVaultInfo(): Promise<{ vault_path: string }> {

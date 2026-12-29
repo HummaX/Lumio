@@ -27,6 +27,7 @@ interface PlayerControlsBarProps {
   matchedCue: VttSpriteCue | null;
   spriteReady: boolean;
   seekbarRef: React.RefObject<HTMLDivElement>;
+  seekFillRef?: React.RefObject<HTMLDivElement>;
   draggingSeekRef: React.MutableRefObject<boolean>;
   settingsRef: React.RefObject<HTMLDivElement>;
   settingsOpen: boolean;
@@ -67,6 +68,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
   matchedCue,
   spriteReady,
   seekbarRef,
+  seekFillRef,
   draggingSeekRef,
   settingsRef,
   settingsOpen,
@@ -173,12 +175,16 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
         }}
         className="py-2.5 -my-2.5 cursor-pointer touch-none group/seek"
       >
-        <div className="relative h-2 rounded-full bg-[#1a1d20]/80 overflow-hidden group-hover/seek:h-2.5 transition-all">
+        <div className="relative h-2 rounded-full bg-[#1a1d20]/80 overflow-hidden group-hover/seek:h-2.5 transition-[height] duration-150">
           <div
-            className="absolute inset-y-0 left-0 bg-zinc-200/30 pointer-events-none"
-            style={{ width: `${bufferedPct}%` }}
+            className="absolute inset-y-0 left-0 w-full origin-left bg-zinc-200/30 pointer-events-none will-change-transform"
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, bufferedPct / 100))})` }}
           />
-          <div className="relative z-10 h-full bg-gradient-to-r from-green-300 via-sky-400 to-indigo-400 pointer-events-none" style={{ width: `${effectivePct}%` }} />
+          <div
+            ref={seekFillRef}
+            className="relative z-10 h-full w-full origin-left bg-gradient-to-r from-green-300 via-sky-400 to-indigo-400 pointer-events-none will-change-transform"
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, effectivePct / 100))})` }}
+          />
         </div>
       </div>
     </div>

@@ -414,6 +414,9 @@ test('Regression: Native Mobile Roadmap & API Docs modal is wired cleanly and ze
   assert.doesNotMatch(webCss, /asana/i, 'index.css must contain zero Asana references');
   assert.match(webRoadmap, /lg:sticky/, 'RoadmapView must pin its left sidebar on desktop');
   assert.match(webDocs, /lg:sticky/, 'DocsPage must pin its left sidebar on desktop');
+  const spaHtml = fs.readFileSync(path.join(repoRoot, 'frontend', 'spa.html'), 'utf8');
+  assert.doesNotMatch(spaHtml, /<body[^>]*overflow-x-hidden/, 'spa.html body must use overflow-x-clip so position:sticky sidebars stay pinned');
+  assert.doesNotMatch(webCss, /html\s*\{[^}]*overflow-x:\s*hidden/, 'index.css html must use overflow-x: clip so position:sticky sidebars stay pinned');
   const seedMatches = webData.match(/\['rm-q[1-4]-m\d+-\d+'/g) || [];
   assert.ok(seedMatches.length >= 140, `Expected at least 140 seeded roadmap items, found ${seedMatches.length}`);
 });

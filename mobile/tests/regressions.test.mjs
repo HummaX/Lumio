@@ -382,4 +382,8 @@ test('Regression: Offline videos play locally without internet loading telemetry
   const downloads = readMobileFile('src/screens/DownloadsScreen.tsx');
   assert.match(downloads, /handleSaveDownloadToCloud/, 'DownloadsScreen must expose Save to Cloud on active/completed phone downloads');
   assert.match(downloads, /api\.uploadLocalFile\(/, 'Completed phone downloads must upload the verified local file to server');
+
+  const cinemaLib = readMobileFile('src/components/cinema/useCinemaLibrary.ts');
+  assert.doesNotMatch(cinemaLib, /excludeSource:\s*'GDRIVE'/, 'Mobile Library must not hide LOCAL_READY Drive-backed movies');
+  assert.match(cinemaLib, /REMOTE_ONLY/, 'Mobile Library should only filter out REMOTE_ONLY un-downloaded Drive items');
 });

@@ -220,10 +220,11 @@ async def safe_unlink_local_path_if_unreferenced(
     try:
         all_items = await _fetch_projected_videos(
             repo,
-            ("video_id", "local_path"),
+            ("video_id", "local_path", "is_cached_copy", "created_at"),
             limit=5000,
             include_hidden=True,
         )
+        remaining_refs: List[Dict[str, Any]] = []
         for other in all_items:
             if str(other.get("video_id") or "") == str(deleted_video_id):
                 continue
@@ -235,7 +236,22 @@ async def safe_unlink_local_path_if_unreferenced(
             except Exception:
                 other_resolved = other_lp
             if other_resolved == target_resolved:
-                return False
+                remaining_refs.append(other)
+        if remaining_refs:
+            # If the original owner deleted their copy and only cached clones remain, promote the oldest clone to own quota
+            if all(bool(r.get("is_cached_copy")) for r in remaining_refs):
+                remaining_refs.sort(key=lambda r: str(r.get("created_at") or ""))
+                promote_id = str(remaining_refs[0].get("video_id") or "")
+                if promote_id:
+                    try:
+                        await repo.update_video(
+                            promote_id,
+                            {"is_cached_copy": False, "cached_from_video_id": None},
+                        )
+                        invalidate_quota_cache()
+                    except Exception:
+                        pass
+            return False
     except Exception:
         # Fail safe: do not delete a potentially shared file if lookup errored
         return False

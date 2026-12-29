@@ -130,6 +130,7 @@ async def download_cloud_media_to_local(
         "drive_file_id": drive_file_id,
         "drive_account_id": video.get("drive_account_id"),
         "drive_account_email": video.get("drive_account_email"),
+        "is_hidden": bool(video.get("is_hidden", False)),
         "dest_path": str(dest_path),
         "title": title,
         "file_size_bytes": int(video.get("file_size_bytes") or 0),

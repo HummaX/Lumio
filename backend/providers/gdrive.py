@@ -28,6 +28,11 @@ from backend.streaming import MIME_MAP
 
 logger = logging.getLogger(__name__)
 
+# Process-wide lock & short cache for find_or_create_folder so concurrent Vault/SubtitleVault uploads never create duplicate folders
+_FOLDER_CREATE_LOCKS: Dict[str, asyncio.Lock] = {}
+_FOLDER_CREATE_CACHE: Dict[str, Tuple[float, str]] = {}
+_FOLDER_CREATE_TTL = 300.0
+
 DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
 DRIVE_READONLY_SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
 
@@ -412,10 +417,14 @@ class GoogleDriveProvider:
         max_concurrency: int = 6,
         part_size: int = 32 * 1024 * 1024,
         max_retries: int = 5,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> int:
         """Download a Google Drive file via multi-socket HTTP/1.1 parallel Range workers."""
         dest_path = Path(dest_path).resolve()
         dest_path.parent.mkdir(parents=True, exist_ok=True)
+
+        if cancel_check and cancel_check():
+            raise asyncio.CancelledError("Download cancelled.")
 
         meta = await self.get_metadata(file_id)
         total_size = max(0, int(meta.size or 0))
@@ -439,6 +448,8 @@ class GoogleDriveProvider:
             fh = await asyncio.to_thread(open, dest_path, "wb")
             try:
                 async for chunk in _iter_range(0, total_size - 1):
+                    if cancel_check and cancel_check():
+                        raise asyncio.CancelledError("Download cancelled.")
                     await asyncio.to_thread(fh.write, chunk)
                     bytes_downloaded += len(chunk)
                     if progress_cb:
@@ -457,11 +468,21 @@ class GoogleDriveProvider:
         can_pwrite = hasattr(os, "pwrite")
         write_lock = asyncio.Lock()
         sem = asyncio.Semaphore(eff_conc)
-        bytes_downloaded = 0
+        part_bytes: Dict[int, int] = {}
+        high_water_bytes = 0
         flush_threshold = 4 * 1024 * 1024
         ranges: List[Tuple[int, int]] = [
             (s, min(total_size - 1, s + eff_part - 1)) for s in range(0, total_size, eff_part)
         ]
+
+        def _report_monotonic_progress(part_idx: int, part_written: int) -> None:
+            nonlocal high_water_bytes
+            part_bytes[part_idx] = max(0, part_written)
+            cur_sum = min(total_size, sum(part_bytes.values()))
+            if cur_sum > high_water_bytes:
+                high_water_bytes = cur_sum
+            if progress_cb:
+                progress_cb(high_water_bytes, total_size)
 
         async def _write_at(pos: int, data: bytes) -> None:
             if can_pwrite:
@@ -481,40 +502,39 @@ class GoogleDriveProvider:
                     fh.write(data)
                 await asyncio.to_thread(_do_write)
 
-        async def _download_part(start: int, end: int) -> None:
-            nonlocal bytes_downloaded
+        async def _download_part(part_idx: int, start: int, end: int) -> None:
             part_len = end - start + 1
             async with sem:
                 for attempt in range(max_retries + 1):
+                    if cancel_check and cancel_check():
+                        raise asyncio.CancelledError("Download cancelled.")
                     cur_offset = start
                     try:
                         buf = bytearray()
                         async for piece in _iter_range(start, end):
+                            if cancel_check and cancel_check():
+                                raise asyncio.CancelledError("Download cancelled.")
                             buf.extend(piece)
                             if len(buf) >= flush_threshold:
                                 block = bytes(buf)
                                 buf.clear()
                                 await _write_at(cur_offset, block)
                                 cur_offset += len(block)
-                                bytes_downloaded += len(block)
-                                if progress_cb:
-                                    progress_cb(min(bytes_downloaded, total_size), total_size)
+                                _report_monotonic_progress(part_idx, cur_offset - start)
                         if buf:
                             block = bytes(buf)
                             await _write_at(cur_offset, block)
                             cur_offset += len(block)
-                            bytes_downloaded += len(block)
-                            if progress_cb:
-                                progress_cb(min(bytes_downloaded, total_size), total_size)
+                            _report_monotonic_progress(part_idx, cur_offset - start)
                         if cur_offset - start < part_len:
                             raise RuntimeError(
                                 f"Truncated range {start}-{end}: got {cur_offset - start}/{part_len} bytes"
                             )
                         return
+                    except asyncio.CancelledError:
+                        raise
                     except Exception as exc:
-                        written_so_far = cur_offset - start
-                        if written_so_far > 0:
-                            bytes_downloaded = max(0, bytes_downloaded - written_so_far)
+                        part_bytes[part_idx] = 0
                         retry_after: Optional[str] = None
                         if isinstance(exc, httpx.HTTPStatusError):
                             sc = exc.response.status_code
@@ -530,7 +550,7 @@ class GoogleDriveProvider:
                             raise RuntimeError(f"Parallel Drive download failed ({start}-{end}): {exc}") from exc
                         await asyncio.sleep(_compute_backoff_delay(attempt, 1.5, retry_after))
 
-        tasks = [asyncio.create_task(_download_part(s, e)) for s, e in ranges]
+        tasks = [asyncio.create_task(_download_part(idx, s, e)) for idx, (s, e) in enumerate(ranges)]
         try:
             await asyncio.gather(*tasks)
         except BaseException:
@@ -570,68 +590,100 @@ class GoogleDriveProvider:
         if not token:
             raise PermissionError("Google Drive folder creation requires Google Sign-In or Gmail OAuth.")
 
-        escaped = clean_name.replace("\\", "\\\\").replace("'", "\\'")
-        q_parts = [
-            f"name = '{escaped}'",
-            "mimeType = 'application/vnd.google-apps.folder'",
-            "trashed = false",
-        ]
-        if clean_parent:
-            q_parts.append(f"'{clean_parent}' in parents")
-        else:
-            q_parts.append("'root' in parents")
-        query = " and ".join(q_parts)
+        # Fingerprint credentials (never store raw secret) so locks & cache are scoped per Drive account
+        cred_seed = str(
+            getattr(self._creds_obj, "refresh_token", "")
+            or getattr(self._creds_obj, "service_account_email", "")
+            or self.api_key
+            or id(self)
+        )
+        import hashlib
+        acct_fp = hashlib.sha256(cred_seed.encode("utf-8", errors="ignore")).hexdigest()[:12]
+        global_key = f"{acct_fp}:{clean_parent or 'root'}:{clean_name.lower()}"
 
-        client = await self._get_client()
-        list_url = f"{self.DRIVE_API_BASE}/files"
-        params = {
-            "q": query,
-            "fields": "files(id,name)",
-            "pageSize": "5",
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true",
-        }
-        headers = {"Authorization": f"Bearer {token}"}
-        resp = await client.get(list_url, headers=headers, params=params)
-        if resp.status_code == 401:
-            token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+        now_ts = time.monotonic()
+        cached_entry = _FOLDER_CREATE_CACHE.get(global_key)
+        if cached_entry and cached_entry[0] > now_ts:
+            cache[cache_key] = cached_entry[1]
+            return cached_entry[1]
+
+        lock = _FOLDER_CREATE_LOCKS.get(global_key)
+        if lock is None:
+            if len(_FOLDER_CREATE_LOCKS) > 512:
+                _FOLDER_CREATE_LOCKS.clear()
+            lock = asyncio.Lock()
+            _FOLDER_CREATE_LOCKS[global_key] = lock
+
+        async with lock:
+            cached_entry = _FOLDER_CREATE_CACHE.get(global_key)
+            if cached_entry and cached_entry[0] > time.monotonic():
+                cache[cache_key] = cached_entry[1]
+                return cached_entry[1]
+
+            escaped = clean_name.replace("\\", "\\\\").replace("'", "\\'")
+            q_parts = [
+                f"name = '{escaped}'",
+                "mimeType = 'application/vnd.google-apps.folder'",
+                "trashed = false",
+            ]
+            if clean_parent:
+                q_parts.append(f"'{clean_parent}' in parents")
+            else:
+                q_parts.append("'root' in parents")
+            query = " and ".join(q_parts)
+
+            client = await self._get_client()
+            list_url = f"{self.DRIVE_API_BASE}/files"
+            params = {
+                "q": query,
+                "fields": "files(id,name)",
+                "pageSize": "5",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true",
+            }
             headers = {"Authorization": f"Bearer {token}"}
             resp = await client.get(list_url, headers=headers, params=params)
-        if resp.status_code == 200:
-            files = (resp.json() or {}).get("files") or []
-            if files and files[0].get("id"):
-                fid = str(files[0]["id"])
-                cache[cache_key] = fid
-                return fid
+            if resp.status_code == 401:
+                token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+                headers = {"Authorization": f"Bearer {token}"}
+                resp = await client.get(list_url, headers=headers, params=params)
+            if resp.status_code == 200:
+                files = (resp.json() or {}).get("files") or []
+                if files and files[0].get("id"):
+                    fid = str(files[0]["id"])
+                    cache[cache_key] = fid
+                    _FOLDER_CREATE_CACHE[global_key] = (time.monotonic() + _FOLDER_CREATE_TTL, fid)
+                    return fid
 
-        body: Dict[str, Any] = {
-            "name": clean_name,
-            "mimeType": "application/vnd.google-apps.folder",
-        }
-        if clean_parent:
-            body["parents"] = [clean_parent]
-        create_resp = await client.post(
-            f"{self.DRIVE_API_BASE}/files?supportsAllDrives=true&fields=id,name",
-            headers={**headers, "Content-Type": "application/json; charset=UTF-8"},
-            json=body,
-        )
-        if create_resp.status_code == 401:
-            token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+            body: Dict[str, Any] = {
+                "name": clean_name,
+                "mimeType": "application/vnd.google-apps.folder",
+            }
+            if clean_parent:
+                body["parents"] = [clean_parent]
             create_resp = await client.post(
                 f"{self.DRIVE_API_BASE}/files?supportsAllDrives=true&fields=id,name",
-                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"},
+                headers={**headers, "Content-Type": "application/json; charset=UTF-8"},
                 json=body,
             )
-        if create_resp.status_code >= 400:
-            raise RuntimeError(
-                f"Failed to create Google Drive folder '{clean_name}' ({create_resp.status_code}): "
-                f"{_extract_drive_error_message(create_resp.text or '')}"
-            )
-        fid = str((create_resp.json() or {}).get("id") or "").strip()
-        if not fid:
-            raise RuntimeError(f"Google Drive did not return an ID for folder '{clean_name}'.")
-        cache[cache_key] = fid
-        return fid
+            if create_resp.status_code == 401:
+                token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+                create_resp = await client.post(
+                    f"{self.DRIVE_API_BASE}/files?supportsAllDrives=true&fields=id,name",
+                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"},
+                    json=body,
+                )
+            if create_resp.status_code >= 400:
+                raise RuntimeError(
+                    f"Failed to create Google Drive folder '{clean_name}' ({create_resp.status_code}): "
+                    f"{_extract_drive_error_message(create_resp.text or '')}"
+                )
+            fid = str((create_resp.json() or {}).get("id") or "").strip()
+            if not fid:
+                raise RuntimeError(f"Google Drive did not return an ID for folder '{clean_name}'.")
+            cache[cache_key] = fid
+            _FOLDER_CREATE_CACHE[global_key] = (time.monotonic() + _FOLDER_CREATE_TTL, fid)
+            return fid
 
     async def upload_file(
         self,
@@ -644,6 +696,7 @@ class GoogleDriveProvider:
         status_cb: Optional[Callable[[str], None]] = None,
         max_retries: int = 8,
         retry_base_delay: float = 2.0,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, Any]:
         """Stream a local file to Google Drive via Resumable Upload API with rate-limit retries."""
         path_obj = Path(src_path).resolve()
@@ -751,8 +804,34 @@ class GoogleDriveProvider:
             fh.seek(pos)
             return fh.read(size)
 
+        async def _probe_resumable_offset() -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
+            """Ask Google Drive how many bytes are committed so retries never send a mismatched Content-Range."""
+            try:
+                probe_headers: Dict[str, str] = {
+                    "Content-Length": "0",
+                    "Content-Range": f"bytes */{total_size}",
+                }
+                if token:
+                    probe_headers["Authorization"] = f"Bearer {token}"
+                probe_resp = await client.put(upload_url, headers=probe_headers, content=b"")
+                if probe_resp.status_code in (200, 201):
+                    return total_size, (probe_resp.json() if probe_resp.text else {})
+                if probe_resp.status_code == 308:
+                    rh = (
+                        probe_resp.headers.get("range") or probe_resp.headers.get("Range")
+                        if hasattr(probe_resp, "headers")
+                        else None
+                    )
+                    m_r = re.search(r"bytes=0-(\d+)", str(rh or ""))
+                    return (int(m_r.group(1)) + 1 if m_r else 0), None
+            except Exception:
+                pass
+            return None, None
+
         try:
             while offset < total_size:
+                if cancel_check and cancel_check():
+                    raise asyncio.CancelledError("Drive upload cancelled.")
                 if prefetch_task is not None and prefetch_offset == offset:
                     chunk = await prefetch_task
                     prefetch_task = None
@@ -778,10 +857,15 @@ class GoogleDriveProvider:
                     "Content-Range": f"bytes {offset}-{end_byte}/{total_size}",
                     "Content-Type": resolved_mime,
                 }
+                if token:
+                    put_headers["Authorization"] = f"Bearer {token}"
 
                 put_resp = None
                 had_retry = False
+                resynced_offset = False
                 for attempt in range(max_retries + 1):
+                    if cancel_check and cancel_check():
+                        raise asyncio.CancelledError("Drive upload cancelled.")
                     try:
                         put_resp = await client.put(upload_url, headers=put_headers, content=chunk)
                     except httpx.TransportError as exc:
@@ -793,8 +877,35 @@ class GoogleDriveProvider:
                                     f"Network hiccup — retrying in {max(1, int(round(delay)))}s ({attempt + 1}/{max_retries})..."
                                 )
                             await asyncio.sleep(delay)
+                            probed_off, probed_done = await _probe_resumable_offset()
+                            if probed_done is not None:
+                                final_data = probed_done
+                                offset = total_size
+                                resynced_offset = True
+                                break
+                            if probed_off is not None and probed_off != offset:
+                                offset = probed_off
+                                resynced_offset = True
+                                break
                             continue
                         raise RuntimeError(f"Drive chunk upload failed: {exc}") from exc
+
+                    if put_resp.status_code == 401 and attempt < max_retries:
+                        had_retry = True
+                        token = await self._ensure_access_token(force_refresh=True, failed_token=token) or token
+                        if token:
+                            put_headers["Authorization"] = f"Bearer {token}"
+                        probed_off, probed_done = await _probe_resumable_offset()
+                        if probed_done is not None:
+                            final_data = probed_done
+                            offset = total_size
+                            resynced_offset = True
+                            break
+                        if probed_off is not None and probed_off != offset:
+                            offset = probed_off
+                            resynced_offset = True
+                            break
+                        continue
 
                     if put_resp.status_code == 403 and "storageQuotaExceeded" in (put_resp.text or ""):
                         raise RuntimeError(
@@ -814,8 +925,25 @@ class GoogleDriveProvider:
                                 f"Google Drive rate limit — retrying in {max(1, int(round(delay)))}s ({attempt + 1}/{max_retries})..."
                             )
                         await asyncio.sleep(delay)
+                        probed_off, probed_done = await _probe_resumable_offset()
+                        if probed_done is not None:
+                            final_data = probed_done
+                            offset = total_size
+                            resynced_offset = True
+                            break
+                        if probed_off is not None and probed_off != offset:
+                            offset = probed_off
+                            resynced_offset = True
+                            break
                         continue
                     break
+
+                if resynced_offset:
+                    if progress_cb:
+                        progress_cb(min(offset, total_size), total_size)
+                    if offset >= total_size:
+                        break
+                    continue
 
                 assert put_resp is not None
                 if had_retry and status_cb and put_resp.status_code in (200, 201, 308):

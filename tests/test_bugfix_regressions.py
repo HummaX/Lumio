@@ -2657,6 +2657,336 @@ class BugfixRegressionTests(unittest.TestCase):
             # 5. Admin deletes custom item cleanly
             self.assertEqual(client.delete(f"/api/roadmap/items/{custom_id}", headers=admin_h).status_code, 200)
 
+    def test_drive_to_server_rejects_non_video_dedups_inflight_and_preserves_vault_isolation(self):
+        """Drive import-to-server must reject non-media docs, block duplicate inflight downloads, and isolate Vault vs Library."""
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=True,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        enqueued_jobs = []
+
+        class _CaptureBroker:
+            use_redis = False
+
+            def __init__(self, mirror):
+                self._mirror = mirror
+
+            async def get_transfer(self, tid):
+                return self._mirror.get(tid)
+
+            async def set_transfer(self, tid, data):
+                self._mirror[tid] = dict(data)
+
+            async def enqueue_job(self, job_type, payload, local_runner=None, force_local=False):
+                enqueued_jobs.append((job_type, dict(payload)))
+
+        async def _fake_provider(_req, _user, _acct):
+            return object()
+
+        async def _fake_details(_prov, fid):
+            if fid == "doc-file":
+                return {"id": fid, "name": "Notes", "mime_type": "application/vnd.google-apps.document", "is_folder": False, "is_workspace_doc": True, "size": 0}
+            if fid == "pdf-file":
+                return {"id": fid, "name": "Manual.pdf", "mime_type": "application/pdf", "is_folder": False, "is_workspace_doc": False, "size": 1024}
+            return {"id": fid, "name": "Movie.mkv", "mime_type": "video/x-matroska", "is_folder": False, "is_workspace_doc": False, "size": 4096}
+
+        with TestClient(app) as client:
+            app.state.transfers = {}
+            app.state.transfer_broker = _CaptureBroker(app.state.transfers)
+            with patch("backend.routes.sync_routes.files._get_cached_account_provider", side_effect=_fake_provider), \
+                 patch("backend.routes.sync_routes.files.get_drive_item_details", side_effect=_fake_details):
+                # 1. Google Doc & PDF rejected with 400
+                self.assertEqual(client.post("/api/sync/accounts/primary/files/doc-file/import-to-server", json={}).status_code, 400)
+                self.assertEqual(client.post("/api/sync/accounts/primary/files/pdf-file/import-to-server", json={}).status_code, 400)
+
+                # 2. First video import queues with source=GDRIVE and is_hidden=False in job payload
+                r1 = client.post("/api/sync/accounts/primary/files/vid-file-1/import-to-server", json={"is_hidden": False})
+                self.assertEqual(r1.status_code, 200, r1.text)
+                self.assertEqual(len(enqueued_jobs), 1)
+                self.assertFalse(enqueued_jobs[0][1]["is_hidden"])
+                self.assertEqual(r1.json()["video"]["source"], "GDRIVE")
+
+                # 3. Second identical import while DOWNLOADING returns already_downloading and does NOT enqueue a duplicate job
+                r2 = client.post("/api/sync/accounts/primary/files/vid-file-1/import-to-server", json={"is_hidden": False})
+                self.assertEqual(r2.status_code, 200, r2.text)
+                self.assertEqual(r2.json()["status"], "already_downloading")
+                self.assertEqual(len(enqueued_jobs), 1)
+
+                # 4. Importing same Drive file into Vault creates a separate record with is_hidden=True without mutating Library entry
+                r3 = client.post("/api/sync/accounts/primary/files/vid-file-1/import-to-server", json={"is_hidden": True})
+                self.assertEqual(r3.status_code, 200, r3.text)
+                self.assertEqual(len(enqueued_jobs), 2)
+                self.assertTrue(enqueued_jobs[1][1]["is_hidden"])
+                self.assertNotEqual(r1.json()["video"]["video_id"], r3.json()["video"]["video_id"])
+
+    def test_server_to_drive_clears_stale_secondary_account_and_dedups_folder_and_upload_probe(self):
+        """Uploading to primary must clear stale secondary drive_account_id; concurrent folder creation must not duplicate; chunk 401/503 probes offset."""
+        from backend.providers.gdrive import GoogleDriveProvider, _FOLDER_CREATE_CACHE, _FOLDER_CREATE_LOCKS
+        from backend.transfer_jobs import run_upload_drive_job
+        import httpx
+
+        # 1. Uploading to primary after secondary clears drive_account_id -> 'primary'
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        local_f = cfg.videos_dir / "v-sec-to-prim.mp4"
+        local_f.write_bytes(b"DATA" * 64)
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "v-sec-to-prim",
+                    "title": "Switch Account Clip",
+                    "source": "GDRIVE",
+                    "drive_file_id": "old-sec-fid",
+                    "drive_account_id": "acct_secondary_99",
+                    "drive_account_email": "secondary@example.com",
+                    "local_path": str(local_f),
+                    "file_size_bytes": local_f.stat().st_size,
+                    "status": "LOCAL_READY",
+                    "owner_username": "admin",
+                }
+            )
+        )
+
+        class _MockPrimaryProvider:
+            async def upload_file(self, src_path, filename=None, folder_id=None, progress_cb=None, status_cb=None, cancel_check=None):
+                return {"id": "new-primary-fid", "name": filename}
+
+        class _MemBroker:
+            def __init__(self):
+                self.t = {}
+
+            async def get_transfer(self, tid):
+                return self.t.get(tid)
+
+            def schedule_publish(self, tid, data):
+                self.t[tid] = dict(data)
+
+        broker = _MemBroker()
+        broker.t["gdrive-up-v-sec-to-prim"] = {"video_id": "gdrive-up-v-sec-to-prim", "status": "DOWNLOADING"}
+        asyncio.run(
+            run_upload_drive_job(
+                self.repo,
+                cfg,
+                broker,
+                {
+                    "video_id": "v-sec-to-prim",
+                    "transfer_id": "gdrive-up-v-sec-to-prim",
+                    "owner_username": "admin",
+                    "account_id": "",
+                    "local_path": str(local_f),
+                    "file_size_bytes": local_f.stat().st_size,
+                    "upload_name": "Switch Account Clip.mp4",
+                    "title": "Switch Account Clip",
+                },
+                provider_override=_MockPrimaryProvider(),
+            )
+        )
+        updated = asyncio.run(self.repo.get_by_id("v-sec-to-prim"))
+        self.assertEqual(updated["drive_file_id"], "new-primary-fid")
+        self.assertEqual(updated["drive_account_id"], "primary")
+
+        # 2. Concurrent find_or_create_folder creates only ONE folder on Google Drive
+        _FOLDER_CREATE_CACHE.clear()
+        _FOLDER_CREATE_LOCKS.clear()
+        folder_posts = []
+
+        def _folder_handler(req: httpx.Request) -> httpx.Response:
+            if req.method == "GET":
+                return httpx.Response(200, json={"files": []})
+            folder_posts.append(req.url)
+            return httpx.Response(200, json={"id": "fld-vault-unique", "name": "Vault"})
+
+        async def _run_concurrent_folders():
+            p1 = GoogleDriveProvider(httpx_client=httpx.AsyncClient(transport=httpx.MockTransport(_folder_handler)))
+            p2 = GoogleDriveProvider(httpx_client=httpx.AsyncClient(transport=httpx.MockTransport(_folder_handler)))
+            p1._access_token = p2._access_token = "tok"
+            p1._token_expiry = p2._token_expiry = 9999999999.0
+            p1.api_key = p2.api_key = "same-acct-key"
+            ids = await asyncio.gather(p1.find_or_create_folder("Vault"), p2.find_or_create_folder("Vault"))
+            await p1.close()
+            await p2.close()
+            return ids
+
+        fids = asyncio.run(_run_concurrent_folders())
+        self.assertEqual(fids, ["fld-vault-unique", "fld-vault-unique"])
+        self.assertEqual(len(folder_posts), 1)
+
+        # 3. upload_file recovers from mid-chunk 503 via resumable offset probe (bytes */total)
+        probe_seen = []
+        put_calls = {"n": 0}
+
+        def _upload_handler(req: httpx.Request) -> httpx.Response:
+            if req.method == "POST":
+                return httpx.Response(200, headers={"Location": "https://upload.example/session-1"})
+            cr = req.headers.get("Content-Range", "")
+            if cr.startswith("bytes */"):
+                probe_seen.append(cr)
+                return httpx.Response(308, headers={"Range": f"bytes=0-{local_f.stat().st_size - 1}"})
+            put_calls["n"] += 1
+            if put_calls["n"] == 1:
+                return httpx.Response(503, text="backendError")
+            return httpx.Response(200, json={"id": "up-ok-1"})
+
+        async def _run_resumable_probe():
+            prov = GoogleDriveProvider(httpx_client=httpx.AsyncClient(transport=httpx.MockTransport(_upload_handler)))
+            prov._access_token = "tok"
+            prov._token_expiry = 9999999999.0
+            res = await prov.upload_file(local_f, filename="probe.mp4", retry_base_delay=0.01)
+            await prov.close()
+            return res
+
+        asyncio.run(_run_resumable_probe())
+        self.assertTrue(len(probe_seen) >= 1)
+
+    def test_torrent_dedup_prioritizes_clean_title_matches_active_imdb_and_cleans_orphan_qbit(self):
+        """Torrent dedup must catch messy filenames, active IMDb/infohash transfers, ghost qBit orphans, and cache promotion on delete."""
+        from backend.routes.discover_routes.downloads_direct import _find_existing_or_duplicate
+        from backend.routes.discover_routes.schemas import DiscoverDownloadRequest
+        from backend.routes.discover_routes.torrent_state import _sync_torrent_transfers_state
+        from backend.routes.media_routes.cache_helpers import safe_unlink_local_path_if_unreferenced
+
+        cfg = Settings(_env_file=None, STORAGE_DIR=str(self.storage), DISABLE_AUTH=True)
+        # Existing library item has clean title "The Odyssey" and IMDb tt999111
+        shared_file = cfg.videos_dir / "the-odyssey.mkv"
+        shared_file.write_bytes(b"MKV" * 100)
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "discover-aaaa1111bbbb2222-0",
+                    "title": "The Odyssey",
+                    "imdb_id": "tt999111",
+                    "source": "DISCOVER_VPN",
+                    "url": "magnet:?xt=urn:btih:aaaa1111bbbb2222cccc3333dddd4444eeee5555",
+                    "local_path": str(shared_file),
+                    "file_size_bytes": 300,
+                    "status": "LOCAL_READY",
+                    "owner_username": "alice",
+                }
+            )
+        )
+        # Cached clone for bob pointing at the same file
+        asyncio.run(
+            self.repo.create_video(
+                {
+                    "video_id": "discover-bob-aaaa1111-0",
+                    "title": "The Odyssey",
+                    "imdb_id": "tt999111",
+                    "source": "DISCOVER_VPN",
+                    "local_path": str(shared_file),
+                    "file_size_bytes": 300,
+                    "status": "LOCAL_READY",
+                    "owner_username": "bob",
+                    "is_cached_copy": True,
+                    "cached_from_video_id": "discover-aaaa1111bbbb2222-0",
+                }
+            )
+        )
+
+        # 1. Messy release filename ("00001.mkv") must NOT override clean title ("The Odyssey (IMAX UHD)")
+        req_messy = DiscoverDownloadRequest(
+            infohash="ffff1111bbbb2222cccc3333dddd4444eeee5555",
+            file_idx=0,
+            title="The Odyssey (2026) IMAX UHD REMASTERED",
+            filename="00001.mkv",
+        )
+        dup1 = asyncio.run(
+            _find_existing_or_duplicate(
+                repo=self.repo,
+                app_settings=cfg,
+                transfers={},
+                user={"username": "alice", "role": "admin"},
+                owner_name="alice",
+                video_id="discover-ffff1111bbbb2222-0",
+                existing=None,
+                payload=req_messy,
+                title=req_messy.title,
+            )
+        )
+        self.assertIsNotNone(dup1)
+        self.assertTrue(dup1.get("duplicate"))
+
+        # 2. Active transfer dedup matches by IMDb ID even with completely different torrent title
+        active_tr = {
+            "discover-1234567890abcdef-0": {
+                "video_id": "discover-1234567890abcdef-0",
+                "owner_username": "alice",
+                "title": "Different Foreign Title",
+                "imdb_id": "tt555444",
+                "infohash": "1234567890abcdef1234567890abcdef12345678",
+                "file_idx": 0,
+                "status": "DOWNLOADING",
+            }
+        }
+        req_active_imdb = DiscoverDownloadRequest(
+            infohash="9999567890abcdef1234567890abcdef12345678",
+            file_idx=0,
+            title="English Release Name",
+            imdb_id="tt555444",
+        )
+        dup2 = asyncio.run(
+            _find_existing_or_duplicate(
+                repo=self.repo,
+                app_settings=cfg,
+                transfers=active_tr,
+                user={"username": "alice", "role": "admin"},
+                owner_name="alice",
+                video_id="discover-9999567890abcdef-0",
+                existing=None,
+                payload=req_active_imdb,
+                title=req_active_imdb.title,
+            )
+        )
+        self.assertIsNotNone(dup2)
+        self.assertTrue(dup2.get("duplicate"))
+        self.assertTrue(dup2.get("already_queued"))
+
+        # 3. _sync_torrent_transfers_state cleans finished orphan torrent in qBittorrent instead of minting ghost duplicate
+        deleted_hashes = []
+
+        async def _fake_get_torrents(_url, category=None):
+            return [
+                {
+                    "hash": "aaaa1111bbbb2222cccc3333dddd4444eeee5555",
+                    "name": "The.Odyssey.2026.mkv",
+                    "progress": 1.0,
+                    "size": 300,
+                    "completed": 300,
+                    "state": "uploading",
+                    "tags": "",
+                }
+            ]
+
+        async def _fake_del_torrent(_url, ih, delete_files=False):
+            deleted_hashes.append((ih, delete_files))
+            return True
+
+        transfers_state = {}
+        with patch("backend.routes.discover_routes.torrent_state.effective_torrent_client_url", return_value="http://qbit:8080"), \
+             patch("backend.routes.discover.get_torrents", side_effect=_fake_get_torrents), \
+             patch("backend.routes.discover.delete_torrent", side_effect=_fake_del_torrent):
+            rec = asyncio.run(_sync_torrent_transfers_state(cfg, self.repo, transfers_state, {}))
+        self.assertEqual(rec, 0)
+        self.assertEqual(transfers_state, {})
+        self.assertEqual(deleted_hashes, [("aaaa1111bbbb2222cccc3333dddd4444eeee5555", False)])
+
+        # 4. Deleting alice's original promotes bob's sole remaining cached clone from is_cached_copy=True -> False
+        asyncio.run(self.repo.delete_video("discover-aaaa1111bbbb2222-0"))
+        unlinked = asyncio.run(
+            safe_unlink_local_path_if_unreferenced(
+                self.repo,
+                cfg,
+                deleted_video_id="discover-aaaa1111bbbb2222-0",
+                local_path=str(shared_file),
+            )
+        )
+        self.assertFalse(unlinked)
+        self.assertTrue(shared_file.is_file())
+        bob_doc = asyncio.run(self.repo.get_by_id("discover-bob-aaaa1111-0"))
+        self.assertFalse(bob_doc.get("is_cached_copy"))
+
 
 if __name__ == "__main__":
     unittest.main()

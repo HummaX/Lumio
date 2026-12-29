@@ -227,6 +227,13 @@ def _spawn_torrent_watcher(
             return
         except Exception as exc:
             await repo.update_video(video_id, {"status": "FAILED"})
+            # Clean up partial torrent job folder if no other active siblings share this torrent
+            try:
+                if not _active_torrent_siblings(transfers, infohash, exclude_video_id=video_id):
+                    if job_dir.is_dir():
+                        await asyncio.to_thread(shutil.rmtree, str(job_dir), True)
+            except Exception:
+                pass
             if video_id in transfers and transfers[video_id].get("status") != "CANCELLED":
                 transfers[video_id].update({
                     "status": "FAILED",

@@ -727,10 +727,46 @@ async def import_drive_file_to_server(
 
     if meta.get("is_folder"):
         raise HTTPException(status_code=400, detail="Select a video file to import to server.")
+    if meta.get("is_workspace_doc"):
+        raise HTTPException(status_code=400, detail="Google Docs/Sheets/Slides cannot be imported as media files.")
+
+    from backend.routes.media_routes.file_helpers import MEDIA_EXTENSIONS
+    from backend.routes.media_routes.helpers import (
+        _ensure_ssd_reserve_available,
+        _maybe_auto_evict_before_write,
+    )
 
     raw_name = str(meta.get("name") or file_id)
-    ext = Path(raw_name).suffix.lower() or ".mp4"
-    existing = await repo.get_by_drive_id(file_id, owner_username=username)
+    raw_ext = Path(raw_name).suffix.lower()
+    mime_str = str(meta.get("mime_type") or "").lower()
+    if raw_ext and raw_ext not in MEDIA_EXTENSIONS and not mime_str.startswith("video/"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{raw_ext}'. Only video files can be imported to server.",
+        )
+    ext = raw_ext if raw_ext in MEDIA_EXTENSIONS else ".mp4"
+    file_size = max(0, int(meta.get("size") or 0))
+
+    # Match existing record with the same (drive_file_id, owner, is_hidden) so Library and Vault never overwrite each other
+    existing: Optional[Dict[str, Any]] = None
+    all_drive_cand = await repo.get_by_drive_id(file_id, owner_username=username)
+    if all_drive_cand is not None and bool(all_drive_cand.get("is_hidden", False)) == is_hidden:
+        existing = all_drive_cand
+    elif all_drive_cand is not None:
+        # Check if user already has another record with matching visibility
+        try:
+            u_items, _ = await repo.list_videos(skip=0, limit=5000, owner_username=username, include_hidden=True)
+            existing = next(
+                (
+                    v
+                    for v in u_items
+                    if str(v.get("drive_file_id") or "").strip() == file_id
+                    and bool(v.get("is_hidden", False)) == is_hidden
+                ),
+                None,
+            )
+        except Exception:
+            existing = None
 
     # Cross-user shared cache hit for public Drive imports (0 quota used)
     if not is_hidden and (existing is None or str(existing.get("status") or "").upper() not in {"LOCAL_READY", "READY"}):
@@ -758,62 +794,6 @@ async def import_drive_file_to_server(
                 "video": cloned,
             }
 
-    if existing is not None:
-        video_id = str(existing["video_id"])
-        existing_lp = str(existing.get("local_path") or "").strip()
-        if (
-            str(existing.get("status") or "").upper() in {"LOCAL_READY", "READY"}
-            and existing_lp
-            and Path(existing_lp).is_file()
-        ):
-            if bool(existing.get("is_hidden")) != is_hidden:
-                await repo.update_video(video_id, {"is_hidden": is_hidden})
-                try:
-                    from backend.subtitle_queue import migrate_tracks_source_type
-                    await migrate_tracks_source_type(
-                        repo,
-                        video_id,
-                        "vault" if existing.get("is_hidden") else "local",
-                        "vault" if is_hidden else "local",
-                    )
-                except Exception:
-                    pass
-                existing = await repo.get_by_id(video_id) or existing
-            return {
-                "status": "ready",
-                "already_ready": True,
-                "message": "Already saved on server.",
-                "video": existing,
-            }
-        dest_path = app_settings.videos_dir / f"{video_id}{ext}"
-        title_str = str(existing.get("title") or Path(raw_name).stem or raw_name)
-        updates: Dict[str, Any] = {
-            "status": "DOWNLOADING",
-            "drive_account_id": account_id,
-            "is_hidden": is_hidden,
-            "file_size_bytes": int(meta.get("size") or existing.get("file_size_bytes") or 0),
-        }
-        if payload and payload.folder_path:
-            updates["folder_path"] = payload.folder_path.strip()
-        created = await repo.update_video(video_id, updates) or {**existing, **updates}
-    else:
-        video_id = str(uuid.uuid4())
-        dest_path = app_settings.videos_dir / f"{video_id}{ext}"
-        title_str = Path(raw_name).stem or raw_name
-        doc = VideoModel(
-            video_id=video_id,
-            title=title_str,
-            source="LOCAL",
-            drive_file_id=file_id,
-            drive_account_id=account_id,
-            file_size_bytes=int(meta.get("size") or 0),
-            status="DOWNLOADING",
-            owner_username=username,
-            is_hidden=is_hidden,
-            folder_path=(payload.folder_path.strip() if payload and payload.folder_path else ""),
-        ).model_dump()
-        created = await repo.create_video(doc)
-
     broker = getattr(request.app.state, "transfer_broker", None)
     transfers = getattr(request.app.state, "transfers", None)
     if transfers is None:
@@ -825,6 +805,79 @@ async def import_drive_file_to_server(
         broker = TransferJobBroker(redis_url="", transfers_mirror=transfers)
         request.app.state.transfer_broker = broker
 
+    # Resolve account email so Redis worker can match the exact Drive account cleanly
+    account_email = ""
+    try:
+        da_mod = _dep("drive_accounts", drive_accounts)
+        acct_info = await da_mod.get_drive_account(repo, username, account_id)
+        account_email = str(
+            (acct_info.get("drive_account") or {}).get("email") or acct_info.get("email") or ""
+        ).strip()
+    except Exception:
+        account_email = ""
+
+    if existing is not None:
+        video_id = str(existing["video_id"])
+        existing_lp = str(existing.get("local_path") or "").strip()
+        if (
+            str(existing.get("status") or "").upper() in {"LOCAL_READY", "READY"}
+            and existing_lp
+            and Path(existing_lp).is_file()
+        ):
+            return {
+                "status": "ready",
+                "already_ready": True,
+                "message": "Already saved on server.",
+                "video": existing,
+            }
+        # Guard against duplicate concurrent imports (check both local memory and Redis broker)
+        existing_tr = transfers.get(video_id) or (await broker.get_transfer(video_id) if broker else None)
+        if existing_tr and str(existing_tr.get("status") or "").upper() in {"DOWNLOADING", "PROCESSING"}:
+            return {
+                "status": "already_downloading",
+                "already_queued": True,
+                "message": "Import already in progress.",
+                "video": existing,
+            }
+        await _maybe_auto_evict_before_write(repo, app_settings, incoming_bytes=file_size)
+        _ensure_ssd_reserve_available(app_settings, incoming_bytes=file_size)
+
+        dest_path = app_settings.videos_dir / f"{video_id}{ext}"
+        title_str = str(existing.get("title") or Path(raw_name).stem or raw_name)
+        updates: Dict[str, Any] = {
+            "source": "GDRIVE",
+            "status": "DOWNLOADING",
+            "drive_account_id": account_id,
+            "is_hidden": is_hidden,
+            "file_size_bytes": file_size or int(existing.get("file_size_bytes") or 0),
+        }
+        if account_email:
+            updates["drive_account_email"] = account_email
+        if payload and payload.folder_path:
+            updates["folder_path"] = payload.folder_path.strip()
+        created = await repo.update_video(video_id, updates) or {**existing, **updates}
+    else:
+        await _maybe_auto_evict_before_write(repo, app_settings, incoming_bytes=file_size)
+        _ensure_ssd_reserve_available(app_settings, incoming_bytes=file_size)
+
+        video_id = str(uuid.uuid4())
+        dest_path = app_settings.videos_dir / f"{video_id}{ext}"
+        title_str = Path(raw_name).stem or raw_name
+        doc = VideoModel(
+            video_id=video_id,
+            title=title_str,
+            source="GDRIVE",
+            drive_file_id=file_id,
+            drive_account_id=account_id,
+            drive_account_email=account_email or None,
+            file_size_bytes=file_size,
+            status="DOWNLOADING",
+            owner_username=username,
+            is_hidden=is_hidden,
+            folder_path=(payload.folder_path.strip() if payload and payload.folder_path else ""),
+        ).model_dump()
+        created = await repo.create_video(doc)
+
     transfers[video_id] = {
         "video_id": video_id,
         "owner_username": username,
@@ -834,7 +887,7 @@ async def import_drive_file_to_server(
         "status": "DOWNLOADING",
         "stage": "Importing from Google Drive",
         "downloaded_bytes": 0,
-        "total_bytes": int(meta.get("size") or 0),
+        "total_bytes": file_size,
         "percentage": 0.0,
         "updated_at": datetime.utcnow().isoformat(),
     }
@@ -843,9 +896,11 @@ async def import_drive_file_to_server(
         "owner_username": username,
         "drive_file_id": file_id,
         "drive_account_id": account_id,
+        "drive_account_email": account_email or None,
+        "is_hidden": is_hidden,
         "dest_path": str(dest_path),
         "title": title_str,
-        "file_size_bytes": int(meta.get("size") or 0),
+        "file_size_bytes": file_size,
     }
     await broker.set_transfer(video_id, transfers[video_id])
     await broker.enqueue_job(

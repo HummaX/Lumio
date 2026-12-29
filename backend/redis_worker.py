@@ -13,7 +13,7 @@ from backend.auth import sync_jwt_secret_with_db
 from backend.config import settings
 from backend.database import close_db, get_repository, init_db
 from backend.redis_queue import TransferJobBroker
-from backend.transfer_jobs import JOB_RUNNERS
+from backend.transfer_jobs import JOB_RUNNERS, PermanentJobError
 
 logger = logging.getLogger("driveconnector.worker")
 
@@ -42,6 +42,9 @@ async def _worker_loop(name: str, broker: TransferJobBroker, stop: asyncio.Event
         except asyncio.CancelledError:
             # Leave the job in the processing list: it is recovered on next start.
             raise
+        except PermanentJobError as exc:
+            logger.warning("%s: job %s failed permanently (%s); not requeuing", name, job.get("job_id"), exc)
+            await broker.ack_job(raw, job["job_id"], "failed", str(exc))
         except Exception as exc:  # noqa: BLE001
             attempts = int(job.get("attempts") or 0) + 1
             delay = min(15.0, 2.0 ** min(attempts, 4))

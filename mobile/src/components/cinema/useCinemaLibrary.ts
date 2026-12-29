@@ -81,10 +81,16 @@ export function useCinemaLibrary({ isActive, isAdmin = false, onLaunchPlayer, on
         limit: 100,
         status: filter === 'LOCAL_READY' ? filter : undefined,
         search: search.trim() || undefined,
-        excludeSource: 'GDRIVE',
       });
       if (seq !== loadSeqRef.current) return;
-      let items = (res.items || []).filter((v) => String(v.source || '').toUpperCase() !== 'GDRIVE');
+      // Keep LOCAL_READY videos visible even after Drive backup/import; only hide un-downloaded REMOTE_ONLY Drive items
+      let items = (res.items || []).filter(
+        (v) =>
+          !(
+            String(v.source || '').toUpperCase() === 'GDRIVE' &&
+            String(v.status || '').toUpperCase() === 'REMOTE_ONLY'
+          )
+      );
       if (filter === 'favorites') items = items.filter((v) => v.is_favorite);
       setVideos(items);
       setLoadError(false);

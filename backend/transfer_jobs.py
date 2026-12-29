@@ -36,6 +36,61 @@ logger = logging.getLogger("driveconnector.jobs")
 MEDIA_EXTENSIONS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts"}
 
 
+class PermanentJobError(RuntimeError):
+    """Non-retryable job error (e.g., quota exceeded, 403, missing file) that redis_worker must not requeue."""
+
+
+def _is_permanent_drive_error(exc: Exception) -> bool:
+    if isinstance(exc, (PermanentJobError, PermissionError, FileNotFoundError)):
+        return True
+    msg = str(exc).lower()
+    return any(
+        marker in msg
+        for marker in (
+            "storagequotaexceeded",
+            "0 gb storage",
+            "not configured",
+            "downloadquotaexceeded",
+            "cannotdownload",
+            "404",
+            "not found",
+        )
+    )
+
+
+def _start_transfer_cancel_monitor(broker: Any, transfer_id: str) -> tuple[asyncio.Event, asyncio.Task[None]]:
+    """Background monitor watching broker/Redis for user cancellation of an in-flight worker job."""
+    cancel_ev = asyncio.Event()
+
+    async def _poll() -> None:
+        saw_entry = False
+        try:
+            init_tr = await broker.get_transfer(transfer_id)
+            if init_tr is not None:
+                saw_entry = True
+                if str(init_tr.get("status") or "").upper() == "CANCELLED":
+                    cancel_ev.set()
+                    return
+        except Exception:
+            pass
+        while not cancel_ev.is_set():
+            await asyncio.sleep(1.5)
+            try:
+                cur = await broker.get_transfer(transfer_id)
+                if cur is not None:
+                    saw_entry = True
+                    if str(cur.get("status") or "").upper() == "CANCELLED":
+                        cancel_ev.set()
+                        return
+                elif saw_entry:
+                    cancel_ev.set()
+                    return
+            except Exception:
+                pass
+
+    return cancel_ev, asyncio.create_task(_poll())
+
+
 class LiveTransfer(dict):
     """Transfer dict that publishes a snapshot through the broker on every update."""
 
@@ -236,6 +291,7 @@ async def run_download_drive_job(
     entry.update({"status": "DOWNLOADING", "error": None})
     provider = None
     created_provider = False
+    cancel_ev, cancel_task = _start_transfer_cancel_monitor(broker, video_id)
     try:
         if provider_override is not None:
             provider = provider_override
@@ -249,14 +305,24 @@ async def run_download_drive_job(
             )
             created_provider = provider is not None
         if provider is None:
-            raise RuntimeError("Google Drive credentials are not configured.")
+            raise PermanentJobError("Google Drive credentials are not configured.")
 
         def _progress(done: int, total: int) -> None:
+            if cancel_ev.is_set():
+                return
             upd = tracker.sample(done, total)
             if upd:
                 entry.update(upd)
 
-        written = await provider.download_file(drive_file_id, part_path, progress_cb=_progress)
+        import inspect
+        dl_kwargs: Dict[str, Any] = {"progress_cb": _progress}
+        if "cancel_check" in inspect.signature(provider.download_file).parameters:
+            dl_kwargs["cancel_check"] = cancel_ev.is_set
+
+        written = await provider.download_file(drive_file_id, part_path, **dl_kwargs)
+        cur_tr = await broker.get_transfer(video_id)
+        if cancel_ev.is_set() or (cur_tr is not None and str(cur_tr.get("status") or "").upper() == "CANCELLED"):
+            raise asyncio.CancelledError("Drive download cancelled by user.")
         await asyncio.to_thread(os.replace, str(part_path), str(dest_path))
         await repo.update_video(
             video_id,
@@ -285,6 +351,37 @@ async def run_download_drive_job(
                 **_idle_progress(),
             }
         )
+        try:
+            try:
+                from backend.notifications_store import push_server_notification
+            except ImportError:
+                from notifications_store import push_server_notification  # type: ignore
+            is_hid = bool(entry.get("is_hidden") or payload.get("is_hidden"))
+            await push_server_notification(
+                repo,
+                owner_username=str(entry.get("owner_username") or username or ""),
+                kind="download_ready",
+                title="Imported from Google Drive",
+                message=str(entry.get("title") or payload.get("title") or video_id),
+                source_type="vault" if is_hid else "local",
+                source_id=str(video_id),
+                is_hidden=is_hid,
+                broker=broker,
+            )
+        except Exception:
+            pass
+    except asyncio.CancelledError:
+        try:
+            if part_path.exists():
+                part_path.unlink()
+        except OSError:
+            pass
+        cur_doc = await repo.get_by_id(video_id)
+        if cur_doc and cur_doc.get("status") != "LOCAL_READY":
+            if cur_doc.get("drive_file_id"):
+                await repo.update_video(video_id, {"status": "REMOTE_ONLY"})
+        logger.info("Drive download %s cancelled cleanly", video_id)
+        return
     except Exception as exc:  # noqa: BLE001
         logger.error("Cloud download failed for %s: %s", video_id, exc)
         try:
@@ -296,8 +393,30 @@ async def run_download_drive_job(
         fail_status = "REMOTE_ONLY" if (cur_doc and str(cur_doc.get("source") or "").upper() == "GDRIVE") else "FAILED"
         await repo.update_video(video_id, {"status": fail_status})
         entry.update(_idle_progress(status="FAILED", stage="Download failed", error=str(exc)))
+        try:
+            try:
+                from backend.notifications_store import push_server_notification
+            except ImportError:
+                from notifications_store import push_server_notification  # type: ignore
+            is_hid = bool(entry.get("is_hidden") or payload.get("is_hidden"))
+            await push_server_notification(
+                repo,
+                owner_username=str(entry.get("owner_username") or username or ""),
+                kind="download_failed",
+                title="Drive Import Failed",
+                message=f"{entry.get('title') or payload.get('title') or video_id}: {str(exc)[:160]}",
+                source_type="vault" if is_hid else "local",
+                source_id=str(video_id),
+                is_hidden=is_hid,
+                broker=broker,
+            )
+        except Exception:
+            pass
+        if _is_permanent_drive_error(exc):
+            raise PermanentJobError(str(exc)) from exc
         raise
     finally:
+        cancel_task.cancel()
         if created_provider and provider is not None and hasattr(provider, "close"):
             try:
                 await provider.close()
@@ -340,6 +459,7 @@ async def run_upload_drive_job(
     created_provider = False
     req_acct = str(payload.get("account_id") or "").strip()
     uploaded_account_email = ""
+    cancel_ev, cancel_task = _start_transfer_cancel_monitor(broker, transfer_id)
     try:
         if provider_override is not None:
             provider = provider_override
@@ -358,14 +478,18 @@ async def run_upload_drive_job(
             except Exception:
                 pass
         if provider is None or not hasattr(provider, "upload_file"):
-            raise RuntimeError("Google Drive is not configured.")
+            raise PermanentJobError("Google Drive is not configured.")
 
         def _on_progress(sent: int, total: int) -> None:
+            if cancel_ev.is_set():
+                return
             upd = tracker.sample(sent, total, stage="Uploading to Google Drive...")
             if upd:
                 entry.update(upd)
 
         def _on_status(stage_text: str) -> None:
+            if cancel_ev.is_set():
+                return
             entry.update(_idle_progress(stage=stage_text))
 
         resolved_folder_id = payload.get("folder_id")
@@ -384,17 +508,24 @@ async def run_upload_drive_job(
             "folder_id": resolved_folder_id,
             "progress_cb": _on_progress,
         }
-        if "status_cb" in inspect.signature(provider.upload_file).parameters:
+        up_sig_params = inspect.signature(provider.upload_file).parameters
+        if "status_cb" in up_sig_params:
             kwargs["status_cb"] = _on_status
+        if "cancel_check" in up_sig_params:
+            kwargs["cancel_check"] = cancel_ev.is_set
         res = await provider.upload_file(local_path, **kwargs)
         drive_id = str(res.get("id") or "").strip()
-        updates: Dict[str, Any] = {"source": "GDRIVE"}
+        updates: Dict[str, Any] = {
+            "source": "GDRIVE",
+            # Always update drive_account_id (clearing stale secondary ID when uploading to primary!)
+            "drive_account_id": req_acct or "primary",
+        }
         if drive_id:
             updates["drive_file_id"] = drive_id
-        if req_acct:
-            updates["drive_account_id"] = req_acct
         if uploaded_account_email:
             updates["drive_account_email"] = uploaded_account_email
+        elif not req_acct or req_acct == "primary":
+            updates["drive_account_email"] = None
         if payload.get("delete_local") and local_path.is_file():
             updates["local_path"] = None
             updates["status"] = "REMOTE_ONLY"
@@ -478,6 +609,9 @@ async def run_upload_drive_job(
             )
         except Exception:
             pass
+    except asyncio.CancelledError:
+        logger.info("Drive upload %s cancelled cleanly", transfer_id)
+        return
     except Exception as exc:  # noqa: BLE001
         logger.error("Drive upload failed for %s: %s", video_id, exc)
         entry.update(_idle_progress(status="FAILED", stage="Drive upload failed", error=str(exc)))
@@ -499,8 +633,11 @@ async def run_upload_drive_job(
             )
         except Exception:
             pass
+        if _is_permanent_drive_error(exc):
+            raise PermanentJobError(str(exc)) from exc
         raise
     finally:
+        cancel_task.cancel()
         if created_provider and provider is not None and hasattr(provider, "close"):
             try:
                 await provider.close()

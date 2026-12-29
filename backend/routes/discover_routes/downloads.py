@@ -92,122 +92,130 @@ async def download_discover_stream(
         video_id = f"discover-{clean_u}{u_hash}-{clean_hash[:10]}-{file_idx}"
     else:
         video_id = f"discover-{clean_hash[:16]}-{file_idx}"
-    existing = await repo.get_by_id(video_id)
     title = (payload.title or f"Media · {clean_hash[:10]}").strip()
 
-    early = await _find_existing_or_duplicate(
-        repo=repo,
-        app_settings=app_settings,
-        transfers=transfers,
-        user=_user,
-        owner_name=owner_name,
-        video_id=video_id,
-        existing=existing,
-        payload=payload,
-        title=title,
-    )
-    if early is not None:
-        return early
+    # Serialize dedup check + DB/transfer reservation so double-clicks / concurrent requests never create duplicates
+    dl_lock = getattr(request.app.state, "discover_download_lock", None)
+    if dl_lock is None:
+        dl_lock = asyncio.Lock()
+        request.app.state.discover_download_lock = dl_lock
 
-    engine_base = _dep("_effective_stream_engine_url", _effective_stream_engine_url)(app_settings)
-    torrent_url = effective_torrent_client_url(app_settings)
-    avail_fn = _dep("is_torrent_client_available", is_torrent_client_available)
-    use_torrent_client = bool(torrent_url and await avail_fn(torrent_url))
-    engine_name = "torrent_client" if use_torrent_client else "stream_engine"
-    source_url = (
-        build_magnet_uri(clean_hash, title, [*(payload.sources or []), *DEFAULT_PUBLIC_TRACKERS])
-        if use_torrent_client
-        else f"{engine_base}/{clean_hash}/{file_idx}"
-    )
-
-    ep_match = _EPISODE_TAG_RE.search(f"{title} {payload.filename or ''}")
-    resolved_season = payload.season_number if payload.season_number is not None else (int(ep_match.group(1)) if ep_match else None)
-    resolved_episode = payload.episode_number if payload.episode_number is not None else (int(ep_match.group(2)) if ep_match else None)
-    resolved_type = payload.media_type or ("series" if (resolved_season is not None and resolved_episode is not None) else None)
-    resolved_pack_id = (payload.pack_id or "").strip() or (
-        f"season:{(payload.imdb_id or payload.series_name or '').strip().lower()}:s{resolved_season}"
-        if (resolved_season is not None and (payload.series_name or payload.imdb_id))
-        else None
-    )
-    resolved_pack_title = (payload.pack_title or "").strip() or (
-        f"{(payload.series_name or '').strip()} · Season {resolved_season}"
-        if (resolved_pack_id and payload.series_name and resolved_season is not None)
-        else None
-    )
-    resolved_network = (
-        normalize_streaming_provider(payload.network)
-        or detect_provider_from_filename(f"{title} {payload.filename or ''}")
-        or (existing.get("network") if existing else None)
-    )
-
-    if existing:
-        created = await repo.update_video(
-            video_id,
-            {
-                "title": title,
-                "source": "DISCOVER_VPN",
-                "url": source_url,
-                "status": "DOWNLOADING",
-                "local_path": None,
-                "poster_url": payload.poster_url or existing.get("poster_url"),
-                "imdb_id": payload.imdb_id or existing.get("imdb_id"),
-                "network": resolved_network,
-                "media_type": resolved_type or existing.get("media_type"),
-                "series_name": payload.series_name or existing.get("series_name"),
-                "season_number": resolved_season if resolved_season is not None else existing.get("season_number"),
-                "episode_number": resolved_episode if resolved_episode is not None else existing.get("episode_number"),
-                "folder_path": "Downloads",
-            },
-        )
-    else:
-        doc = VideoModel(
+    async with dl_lock:
+        existing = await repo.get_by_id(video_id)
+        early = await _find_existing_or_duplicate(
+            repo=repo,
+            app_settings=app_settings,
+            transfers=transfers,
+            user=_user,
+            owner_name=owner_name,
             video_id=video_id,
+            existing=existing,
+            payload=payload,
             title=title,
-            source="DISCOVER_VPN",
-            url=source_url,
-            file_size_bytes=0,
-            status="DOWNLOADING",
-            poster_url=payload.poster_url,
-            imdb_id=payload.imdb_id,
-            network=resolved_network,
-            media_type=resolved_type,
-            series_name=payload.series_name,
-            season_number=resolved_season,
-            episode_number=resolved_episode,
-            folder_path="Downloads",
-            owner_username=owner_name,
-        ).model_dump()
-        created = await repo.create_video(doc)
+        )
+        if early is not None:
+            return early
 
-    transfers[video_id] = {
-        "video_id": video_id,
-        "owner_username": owner_name,
-        "title": title,
-        "source": "DISCOVER_VPN",
-        "engine": engine_name,
-        "download_mode": "direct_download",
-        "infohash": clean_hash,
-        "file_idx": file_idx,
-        "filename": payload.filename,
-        "poster_url": payload.poster_url,
-        "series_name": payload.series_name,
-        "season_number": resolved_season,
-        "episode_number": resolved_episode,
-        "pack_id": resolved_pack_id,
-        "pack_title": resolved_pack_title,
-        "sources": list(payload.sources or [])[:30],
-        "status": "DOWNLOADING",
-        "stage": "Queued for download...",
-        "downloaded_bytes": 0,
-        "total_bytes": 0,
-        "speed_bytes_sec": 0,
-        "speed_mbs": 0.0,
-        "eta_seconds": 0,
-        "percentage": 0.0,
-        "peers": 0,
-        "error": None,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
+        engine_base = _dep("_effective_stream_engine_url", _effective_stream_engine_url)(app_settings)
+        torrent_url = effective_torrent_client_url(app_settings)
+        avail_fn = _dep("is_torrent_client_available", is_torrent_client_available)
+        use_torrent_client = bool(torrent_url and await avail_fn(torrent_url))
+        engine_name = "torrent_client" if use_torrent_client else "stream_engine"
+        source_url = (
+            build_magnet_uri(clean_hash, title, [*(payload.sources or []), *DEFAULT_PUBLIC_TRACKERS])
+            if use_torrent_client
+            else f"{engine_base}/{clean_hash}/{file_idx}"
+        )
+
+        ep_match = _EPISODE_TAG_RE.search(f"{title} {payload.filename or ''}")
+        resolved_season = payload.season_number if payload.season_number is not None else (int(ep_match.group(1)) if ep_match else None)
+        resolved_episode = payload.episode_number if payload.episode_number is not None else (int(ep_match.group(2)) if ep_match else None)
+        resolved_type = payload.media_type or ("series" if (resolved_season is not None and resolved_episode is not None) else None)
+        resolved_pack_id = (payload.pack_id or "").strip() or (
+            f"season:{(payload.imdb_id or payload.series_name or '').strip().lower()}:s{resolved_season}"
+            if (resolved_season is not None and (payload.series_name or payload.imdb_id))
+            else None
+        )
+        resolved_pack_title = (payload.pack_title or "").strip() or (
+            f"{(payload.series_name or '').strip()} · Season {resolved_season}"
+            if (resolved_pack_id and payload.series_name and resolved_season is not None)
+            else None
+        )
+        resolved_network = (
+            normalize_streaming_provider(payload.network)
+            or detect_provider_from_filename(f"{title} {payload.filename or ''}")
+            or (existing.get("network") if existing else None)
+        )
+
+        if existing:
+            created = await repo.update_video(
+                video_id,
+                {
+                    "title": title,
+                    "source": "DISCOVER_VPN",
+                    "url": source_url,
+                    "status": "DOWNLOADING",
+                    "local_path": None,
+                    "poster_url": payload.poster_url or existing.get("poster_url"),
+                    "imdb_id": payload.imdb_id or existing.get("imdb_id"),
+                    "network": resolved_network,
+                    "media_type": resolved_type or existing.get("media_type"),
+                    "series_name": payload.series_name or existing.get("series_name"),
+                    "season_number": resolved_season if resolved_season is not None else existing.get("season_number"),
+                    "episode_number": resolved_episode if resolved_episode is not None else existing.get("episode_number"),
+                    "folder_path": "Downloads",
+                },
+            )
+        else:
+            doc = VideoModel(
+                video_id=video_id,
+                title=title,
+                source="DISCOVER_VPN",
+                url=source_url,
+                file_size_bytes=0,
+                status="DOWNLOADING",
+                poster_url=payload.poster_url,
+                imdb_id=payload.imdb_id,
+                network=resolved_network,
+                media_type=resolved_type,
+                series_name=payload.series_name,
+                season_number=resolved_season,
+                episode_number=resolved_episode,
+                folder_path="Downloads",
+                owner_username=owner_name,
+            ).model_dump()
+            created = await repo.create_video(doc)
+
+        transfers[video_id] = {
+            "video_id": video_id,
+            "owner_username": owner_name,
+            "title": title,
+            "source": "DISCOVER_VPN",
+            "engine": engine_name,
+            "download_mode": "direct_download",
+            "infohash": clean_hash,
+            "file_idx": file_idx,
+            "imdb_id": payload.imdb_id,
+            "filename": payload.filename,
+            "poster_url": payload.poster_url,
+            "series_name": payload.series_name,
+            "season_number": resolved_season,
+            "episode_number": resolved_episode,
+            "pack_id": resolved_pack_id,
+            "pack_title": resolved_pack_title,
+            "sources": list(payload.sources or [])[:30],
+            "status": "DOWNLOADING",
+            "stage": "Queued for download...",
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "speed_bytes_sec": 0,
+            "speed_mbs": 0.0,
+            "eta_seconds": 0,
+            "percentage": 0.0,
+            "peers": 0,
+            "error": None,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
 
     if use_torrent_client:
         save_root = (

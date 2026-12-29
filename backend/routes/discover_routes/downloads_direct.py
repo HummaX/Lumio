@@ -48,22 +48,28 @@ async def _find_existing_or_duplicate(
             "transfer": transfers[video_id],
         }
 
+    # Prioritize clean title first so messy release filenames (e.g. "00001.mkv" or "Movie.2025-GROUP.mkv") never break dedup
     req_imdb_key, req_title_key = _canonical_media_key(
-        payload.filename or title,
+        title,
         imdb_id=payload.imdb_id,
         season=payload.season_number,
         episode=payload.episode_number,
     )
-    if not req_title_key:
-        _, req_title_key = _canonical_media_key(
-            title,
-            imdb_id=payload.imdb_id,
-            season=payload.season_number,
-            episode=payload.episode_number,
-        )
+    fn_imdb_key, fn_title_key = _canonical_media_key(
+        payload.filename,
+        imdb_id=payload.imdb_id,
+        season=payload.season_number,
+        episode=payload.episode_number,
+    )
+    req_imdb_key = req_imdb_key or fn_imdb_key
+    req_title_key = req_title_key or fn_title_key
+    req_hash = str(getattr(payload, "infohash", "") or "").strip().lower()
+    req_file_idx = int(getattr(payload, "file_idx", 0) or 0)
 
-    if payload.force or not (req_imdb_key or req_title_key):
+    if payload.force or not (req_imdb_key or req_title_key or req_hash):
         return None
+
+    from backend.routes.media_routes.cache_helpers import _extract_infohash_from_video
 
     is_restricted = not getattr(app_settings, "DISABLE_AUTH", False) and user.get("role") != "admin"
     for tr in transfers.values():
@@ -72,7 +78,25 @@ async def _find_existing_or_duplicate(
         tr_owner = (tr.get("owner_username") or "").strip()
         if is_restricted and (not tr_owner or tr_owner != owner_name):
             continue
-        tr_imdb_key, tr_title_key = _canonical_media_key(tr.get("title") or tr.get("filename"))
+        # 1. Exact same torrent infohash + file_idx already active
+        tr_hash = str(tr.get("infohash") or "").strip().lower()
+        tr_fidx = int(tr.get("file_idx") or 0)
+        if req_hash and tr_hash and tr_hash == req_hash and tr_fidx == req_file_idx:
+            return {
+                "status": "downloading",
+                "already_ready": False,
+                "already_queued": True,
+                "duplicate": True,
+                "message": "Already downloading — duplicate download skipped.",
+                "transfer": tr,
+            }
+        # 2. Same IMDb / canonical title + season/episode already active
+        tr_imdb_key, tr_title_key = _canonical_media_key(
+            tr.get("title") or tr.get("filename"),
+            imdb_id=tr.get("imdb_id"),
+            season=tr.get("season_number"),
+            episode=tr.get("episode_number"),
+        )
         if (req_imdb_key and tr_imdb_key == req_imdb_key) or (req_title_key and tr_title_key == req_title_key):
             return {
                 "status": "downloading",
@@ -91,6 +115,24 @@ async def _find_existing_or_duplicate(
         item_owner = (item.get("owner_username") or "").strip()
         if is_restricted and item_owner != owner_name:
             continue
+        # 1. Exact same torrent infohash + file_idx already in library
+        if req_hash:
+            it_hash, it_fidx = _extract_infohash_from_video(item)
+            if (
+                it_hash
+                and (it_hash == req_hash or req_hash.startswith(it_hash) or it_hash.startswith(req_hash))
+                and (it_fidx is None or int(it_fidx) == req_file_idx)
+            ):
+                is_ready = item_status in {"LOCAL_READY", "READY", "REMOTE_ONLY"}
+                return {
+                    "status": "ready" if is_ready else "downloading",
+                    "already_ready": is_ready,
+                    "already_queued": not is_ready,
+                    "duplicate": True,
+                    "message": "Already in your library — duplicate download prevented.",
+                    "video": item,
+                }
+        # 2. Canonical IMDb / Title match
         it_imdb_key, it_title_key = _canonical_media_key(
             item.get("title"),
             imdb_id=item.get("imdb_id"),

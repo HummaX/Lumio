@@ -52,6 +52,7 @@ async def download_discover_season(
 
     streams_fn = _dep("list_discover_streams", list_discover_streams)
     dl_fn = _dep("download_discover_stream", download_discover_stream)
+    used_hash_file_pairs: set[tuple[str, int]] = set()
 
     for ep in season_eps:
         ep_id = str(ep.get("id") or "")
@@ -69,7 +70,21 @@ async def download_discover_season(
                 key=lambda s: (1 if "1080" in str(s.get("quality") or "").lower() else 0, int(s.get("seeds") or 0)),
                 reverse=True,
             )
-            best = streams[0]
+            # Avoid picking the exact same (infohash, file_idx) already selected for an earlier episode in this season
+            best = next(
+                (
+                    s
+                    for s in streams
+                    if (str(s.get("infohash") or "").strip().lower(), int(s.get("file_idx") or 0))
+                    not in used_hash_file_pairs
+                ),
+                None,
+            )
+            if best is None:
+                skipped_count += 1
+                results.append({"episode_id": ep_id, "episode": ep_tag, "status": "duplicate_skipped"})
+                continue
+            used_hash_file_pairs.add((str(best["infohash"]).strip().lower(), int(best.get("file_idx") or 0)))
             dl_req = DiscoverDownloadRequest(
                 infohash=str(best["infohash"]),
                 file_idx=int(best.get("file_idx") or 0),

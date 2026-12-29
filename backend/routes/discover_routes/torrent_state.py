@@ -59,19 +59,68 @@ async def _sync_torrent_transfers_state(
         norm = normalize_torrent_transfer(raw_info)
         tags = [t.strip() for t in str(raw_info.get("tags") or "").split(",") if t.strip()]
         tagged_vid = next((t for t in tags if t.startswith(("discover-", "stremio-"))), "")
-        existing_entry = next(
-            (
-                e
-                for e in transfers.values()
-                if e.get("engine") in {"torrent_client", "qbittorrent"} and str(e.get("infohash") or "").lower() == ih
-            ),
-            None,
-        )
+        matching_entries = [
+            e
+            for e in transfers.values()
+            if e.get("engine") in {"torrent_client", "qbittorrent"} and str(e.get("infohash") or "").lower() == ih
+        ]
+        # Multi-episode season packs share one infohash across multiple transfer rows — let their per-episode
+        # watchers handle individual file progress instead of clobbering or minting ghost duplicates.
+        if len(matching_entries) > 1:
+            if spawn_missing_watchers:
+                for ent in matching_entries:
+                    if ent.get("status") not in {"DOWNLOADING", "PAUSED"}:
+                        continue
+                    vid = str(ent.get("video_id") or "")
+                    if not vid:
+                        continue
+                    cur_task = tasks.get(vid)
+                    if cur_task is None or cur_task.done():
+                        watcher_fn(
+                            tasks,
+                            repo,
+                            app_settings,
+                            transfers,
+                            torrent_url,
+                            vid,
+                            ih,
+                            int(ent.get("file_idx") or 0),
+                            poster_url=ent.get("poster_url"),
+                        )
+            continue
+
+        existing_entry = matching_entries[0] if matching_entries else None
         video_id = (existing_entry or {}).get("video_id") or tagged_vid or f"discover-{ih[:16]}-0"
         if existing_entry is None:
             doc = await repo.get_by_id(video_id)
             if doc and doc.get("status") == "LOCAL_READY":
+                # Finished torrent still lingering in qBittorrent: remove torrent metadata without minting a ghost duplicate
+                try:
+                    from backend.torrent_client import delete_torrent
+                    await _dep("delete_torrent", delete_torrent)(torrent_url, ih, delete_files=False)
+                except Exception:
+                    pass
                 continue
+            # Also verify no other video_id (e.g. non-admin discover-{user}-{ih[:10]}-0) already completed this exact torrent
+            if doc is None and norm["is_complete"]:
+                try:
+                    from backend.routes.media_routes.cache_helpers import _extract_infohash_from_video
+                    existing_all, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
+                    already_done = any(
+                        str(v.get("status") or "").upper() in {"LOCAL_READY", "READY"}
+                        and _extract_infohash_from_video(v)[0]
+                        and (
+                            _extract_infohash_from_video(v)[0] == ih
+                            or ih.startswith(_extract_infohash_from_video(v)[0])
+                        )
+                        for v in existing_all
+                    )
+                    if already_done:
+                        from backend.torrent_client import delete_torrent
+                        await _dep("delete_torrent", delete_torrent)(torrent_url, ih, delete_files=False)
+                        continue
+                except Exception:
+                    pass
             title = (doc or {}).get("title") or str(raw_info.get("name") or f"Torrent · {ih[:10]}").strip()
             transfers[video_id] = {
                 "video_id": video_id,
@@ -83,6 +132,7 @@ async def _sync_torrent_transfers_state(
                 "download_mode": "direct_download",
                 "infohash": ih,
                 "file_idx": 0,
+                "imdb_id": (doc or {}).get("imdb_id"),
                 "filename": raw_info.get("name"),
                 "poster_url": (doc or {}).get("poster_url"),
                 "sources": [],

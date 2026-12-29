@@ -24,12 +24,16 @@ from .schemas import MEDIA_EXTENSIONS
 
 _EPISODE_TAG_RE = re.compile(r"\bS(\d{1,2})\s*E(\d{1,3})\b", re.IGNORECASE)
 _NOISE_TOKENS_RE = re.compile(
-    r"\b(?:2160p|4k|1080p|720p|480p|360p|web[-.\s]?dl|webrip|bluray|blu[-.\s]?ray|brrip|bdrip|dvdrip|"
-    r"hdrip|hdtv|hdr10\+?|hdr|dv|dolby|vision|hevc|x265|h\.?265|x264|h\.?264|av1|ddp(?:\d(?:\.\d)?)?|"
-    r"aac|ac3|dts|truehd|atmos|5\.1|7\.1|2\.0|remux|proper|repack|internal|extended|unrated|directors\.?cut|"
-    r"10bit|8bit|bone|yts|yify|rarbg|eztv|tgx|galaxy|sparks|fgt|ntb|flush|amzn|nf|dsnp|atvp|hmax)\b",
+    r"\b(?:2160p|4k|uhd|1080p|720p|480p|360p|web[-.\s]?dl|webrip|web|bluray|blu[-.\s]?ray|brrip|bdrip|dvdrip|"
+    r"hdrip|hdtv|hdr10\+?|hdr|dv|dolby|vision|imax|remastered|criterion|hybrid|hevc|x265|h\.?265|x264|h\.?264|av1|"
+    r"ddp(?:\d(?:\.\d)?)?|dd(?:\d(?:\.\d)?)?|eac3|aac|ac3|dts|truehd|atmos|flac|opus|5\.1|7\.1|2\.0|"
+    r"remux|proper|repack|internal|extended|unrated|uncut|theatrical|directors\.?cut|special\.?edition|"
+    r"dual\.?audio|dual|multi|audio|esubs?|subs?|dubbed|subbed|hindi|english|eng|hd|sd|"
+    r"10bit|8bit|bone|yts(?:\.mx)?|yify|rarbg|eztv|tgx|galaxy(?:rg)?|sparks|fgt|ntb|flush|flux|cmrg|evo|"
+    r"psa|qxr|tigole|framestor|ethel|megusta|bhdstudio|amzn|nf|dsnp|atvp|hmax)\b",
     re.IGNORECASE,
 )
+_RELEASE_GROUP_SUFFIX_RE = re.compile(r"(?:^|[.\s_])-[a-z0-9]{2,14}$", re.IGNORECASE)
 
 
 def _facade() -> Any:
@@ -244,6 +248,10 @@ def _canonical_media_key(
 
     cleaned = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", raw)
     cleaned = re.sub(r"\.(?:mp4|mkv|webm|mov|m4v|avi|ts)$", "", cleaned, flags=re.IGNORECASE)
+    # Strip trailing release-group suffixes like "-SPARKS" or "-GROUP" when present on dotted scene names
+    if "." in cleaned or "_" in cleaned:
+        cleaned = re.sub(r"-[a-z0-9]{2,14}$", "", cleaned, flags=re.IGNORECASE)
+    cleaned = _RELEASE_GROUP_SUFFIX_RE.sub(" ", cleaned)
     cleaned = _EPISODE_TAG_RE.sub(" ", cleaned)
     cleaned = _NOISE_TOKENS_RE.sub(" ", cleaned)
     cleaned = re.sub(r"\b(?:19|20)\d{2}\b", " ", cleaned)

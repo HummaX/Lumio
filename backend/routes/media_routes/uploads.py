@@ -302,8 +302,10 @@ async def upload_local_video_to_drive(
     upload_name = raw_title if raw_title.lower().endswith(ext.lower()) else f"{raw_title}{ext}"
 
     transfers = _get_transfers(request)
+    broker = _get_broker(request)
     transfer_key = f"gdrive-up-{clean_id}"
-    if transfers.get(transfer_key, {}).get("status") == "DOWNLOADING":
+    existing_up_tr = transfers.get(transfer_key) or (await broker.get_transfer(transfer_key) if broker else None)
+    if existing_up_tr and str(existing_up_tr.get("status") or "").upper() in ("DOWNLOADING", "PROCESSING", "UPLOADING"):
         if req_acct and provider is not None and hasattr(provider, "close"):
             try:
                 await provider.close()
@@ -311,6 +313,7 @@ async def upload_local_video_to_drive(
                 pass
         return {
             "status": "uploading",
+            "already_uploading": True,
             "video_id": clean_id,
             "transfer_id": transfer_key,
             "folder_id": target_folder or "root",
@@ -334,7 +337,6 @@ async def upload_local_video_to_drive(
         "updated_at": datetime.utcnow().isoformat(),
     }
 
-    broker = _get_broker(request)
     await broker.set_transfer(transfer_key, transfers[transfer_key])
     run_locally = _must_run_locally(request) or not getattr(broker, "use_redis", False)
     if not run_locally and req_acct and provider is not None and hasattr(provider, "close"):

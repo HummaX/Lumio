@@ -21,12 +21,14 @@ import {
   HardDrive,
   KeyRound,
   LogOut,
+  Map as MapIcon,
   RefreshCw,
   Smartphone,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react-native';
+import { DocsRoadmapModal } from './DocsRoadmapModal';
 import { APP_BUILD_DATE, APP_GIT_COMMIT, APP_VERSION } from '../buildInfo';
 import { DeviceSessionItem, UserSession, UserStorageQuota, WebLoginCodeInfo } from '../types';
 import { api } from '../services/api';
@@ -72,6 +74,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [storageUsage, setStorageUsage] = useState<AppStorageUsage | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
   const [quota, setQuota] = useState<UserStorageQuota | null>(null);
+  const [docsRoadmapOpen, setDocsRoadmapOpen] = useState(false);
 
   useEffect(() => {
     if (initialUpdateInfo) setUpdateInfo(initialUpdateInfo);
@@ -509,9 +512,36 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               )}
             </View>
 
-            {/* 5. App & Updates */}
-            <Text style={styles.sectionLabel}>APP &amp; UPDATES</Text>
+            {/* 5. App, Roadmap & Updates */}
+            <Text style={styles.sectionLabel}>APP, ROADMAP &amp; UPDATES</Text>
             <View style={styles.groupCard}>
+              <TouchableOpacity
+                style={styles.row}
+                activeOpacity={0.78}
+                onPress={() => setDocsRoadmapOpen(true)}
+              >
+                <View style={styles.rowLeft}>
+                  <View
+                    style={[
+                      styles.rowIcon,
+                      {
+                        backgroundColor: 'rgba(240,106,106,0.14)',
+                        borderColor: 'rgba(240,106,106,0.34)',
+                      },
+                    ]}
+                  >
+                    <MapIcon size={16} color="#f06a6a" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.rowTitle}>Roadmap &amp; API Docs</Text>
+                    <Text style={styles.rowSub}>1-Year plan, live votes, comments &amp; redacted API</Text>
+                  </View>
+                </View>
+                <ChevronRight size={17} color="#71717a" />
+              </TouchableOpacity>
+
+              <View style={styles.divider} />
+
               <View style={styles.row}>
                 <View style={styles.rowLeft}>
                   <View style={styles.rowIcon}>
@@ -591,6 +621,14 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           </ScrollView>
         </View>
       </View>
+
+      <DocsRoadmapModal
+        visible={docsRoadmapOpen}
+        currentUsername={user?.username || ''}
+        isAdmin={isAdmin}
+        onClose={() => setDocsRoadmapOpen(false)}
+        onNotify={onNotify}
+      />
     </LumioModal>
   );
 };

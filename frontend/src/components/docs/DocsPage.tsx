@@ -1,13 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Code2,
-  Copy,
+  Cpu,
+  Database,
+  Globe,
   KeyRound,
   Layers,
   Lock,
@@ -15,10 +20,11 @@ import {
   Moon,
   Rocket,
   Search,
+  Server,
   Shield,
   SlidersHorizontal,
   Sun,
-  Terminal,
+  Zap,
 } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
 import { Theme } from '../../hooks/useTheme';
@@ -36,6 +42,8 @@ import {
   QUICK_START_STEPS,
   REDACTED_BASE_URL,
 } from './docsData';
+import { CodeBlock } from './CodeBlock';
+import { DocsCommandPalette } from './DocsCommandPalette';
 import { RoadmapView } from './RoadmapView';
 
 export type DocsTab = 'guide' | 'api' | 'roadmap';
@@ -61,15 +69,17 @@ const METHOD_CLASS: Record<HttpMethod, string> = {
 };
 
 const ACCESS_LABEL_STYLE: Record<AccessLevel, string> = {
-  Public: 'text-emerald-500 dark:text-emerald-400',
-  User: 'text-sky-500 dark:text-sky-400',
-  'User (Strict)': 'text-indigo-500 dark:text-indigo-400',
-  'Signed URL': 'text-teal-500 dark:text-teal-400',
-  Admin: 'text-amber-500 dark:text-amber-400',
-  Internal: 'text-rose-500 dark:text-rose-400',
+  Public: 'text-emerald-400',
+  User: 'text-sky-400',
+  'User (Strict)': 'text-indigo-400',
+  'Signed URL': 'text-teal-400',
+  Admin: 'text-amber-400',
+  Internal: 'text-rose-400',
 };
 
-/** Renders an API path with highlighted `{param}` tokens (Stripe / Mintlify style). */
+const ARCH_ICONS = [Globe, Zap, Server, Cpu, Database, Cloud];
+
+/** Renders an API path with highlighted `{param}` tokens. */
 function renderFormattedPath(path: string) {
   const parts = path.split(/(\{[^}]+\})/g);
   return parts.map((part, idx) =>
@@ -98,6 +108,8 @@ export const DocsPage: React.FC<DocsPageProps> = ({
   onNotify,
 }) => {
   const [activeView, setActiveView] = useState<DocsTab>(initialTab);
+  const [activeGuideId, setActiveGuideId] = useState<string>('quickstart');
+  const [selectedArchIdx, setSelectedArchIdx] = useState<number>(0);
   const [search, setSearch] = useState('');
   const [methodFilter, setMethodFilter] = useState<HttpMethod | 'ALL'>('ALL');
   const [accessFilter, setAccessFilter] = useState<AccessLevel | 'ALL'>('ALL');
@@ -105,6 +117,8 @@ export const DocsPage: React.FC<DocsPageProps> = ({
   const [expandedKey, setExpandedKey] = useState<string | null>('POST:/api/auth/token');
   const [codeTabByKey, setCodeTabByKey] = useState<Record<string, 'curl' | 'response'>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [externalRoadmapFocusId, setExternalRoadmapFocusId] = useState<string | null>(null);
   const [envFilter, setEnvFilter] = useState<
     'ALL' | 'Core & DB' | 'Auth & Security' | 'Streaming & Limits' | 'VPN & Cloud'
   >('ALL');
@@ -118,6 +132,7 @@ export const DocsPage: React.FC<DocsPageProps> = ({
     if (onChangeRoute) {
       onChangeRoute(tab === 'roadmap' ? '/roadmap' : '/docs');
     }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const totalEndpoints = useMemo(
@@ -163,11 +178,32 @@ export const DocsPage: React.FC<DocsPageProps> = ({
     window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1600);
   };
 
+  const guideLinks = useMemo(
+    () => [
+      { id: 'quickstart', label: 'Quick Start', badge: '3 steps' },
+      { id: 'architecture', label: 'Architecture', badge: 'Visual' },
+      { id: 'auth-modes', label: 'Auth & Errors' },
+      ...GUIDE_SECTIONS.map((s) => ({ id: s.id, label: s.title })),
+      { id: 'env-vars', label: 'Environment (.env)' },
+    ],
+    []
+  );
+
+  const jumpToGuideSection = (id: string) => {
+    setActiveView('guide');
+    setActiveGuideId(id);
+    window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+
+  const selectedArchNode = ARCHITECTURE_NODES[selectedArchIdx] || ARCHITECTURE_NODES[0];
+
   return (
     <div className="dc-docs-root min-h-screen flex flex-col">
-      {/* Clean Stripe / Asana Unified Top Bar */}
+      {/* Unified Pinned Top Bar */}
       <header className="sticky top-0 z-40 dc-docs-topbar">
-        <div className="max-w-[1480px] mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
+        <div className="max-w-[1520px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-6 min-w-0">
             <a
               href="/"
@@ -181,16 +217,16 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                 <BrandLogo className="w-4 h-4" />
               </div>
               <div className="flex items-center gap-2">
-                <span className="dc-docs-heading text-[15px] font-extrabold tracking-tight text-white">
+                <span className="dc-docs-heading text-[15px] font-bold tracking-tight text-white">
                   Lumio
                 </span>
                 <span className="hidden md:inline-block text-[11px] font-medium px-2 py-0.5 rounded-md dc-docs-panel text-zinc-400">
-                  Workspace &amp; API
+                  Docs &amp; Plan
                 </span>
               </div>
             </a>
 
-            {/* Clean Underline Navigation Tabs */}
+            {/* Animated Spring Underline Navigation Tabs */}
             <nav className="hidden sm:flex items-center gap-1 h-14">
               {([
                 { id: 'guide', label: 'Guide', Icon: BookOpen },
@@ -204,20 +240,22 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                     type="button"
                     onClick={() => switchTab(tab.id)}
                     className={`relative h-14 px-3.5 inline-flex items-center gap-2 text-[13px] font-semibold transition ${
-                      active
-                        ? 'text-white'
-                        : 'text-zinc-400 hover:text-zinc-200'
+                      active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
                     <tab.Icon className={`w-3.5 h-3.5 ${active ? 'text-[#f06a6a]' : ''}`} />
                     <span>{tab.label}</span>
                     {'count' in tab && (
-                      <span className="px-1.5 py-0.2 rounded-md dc-docs-panel text-[10.5px] font-mono text-zinc-400">
+                      <span className="px-1.5 py-0.5 rounded-md dc-docs-panel text-[10.5px] font-mono text-zinc-400">
                         {tab.count}
                       </span>
                     )}
                     {active && (
-                      <span className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#f06a6a]" />
+                      <motion.span
+                        layoutId="lumio-docs-nav-underline"
+                        transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                        className="absolute inset-x-2 bottom-0 h-[2px] rounded-full bg-[#f06a6a]"
+                      />
                     )}
                   </button>
                 );
@@ -226,6 +264,18 @@ export const DocsPage: React.FC<DocsPageProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="inline-flex items-center gap-2 h-8 px-3 rounded-lg dc-docs-panel text-xs text-zinc-400 hover:text-white transition"
+              title="Quick Search (Ctrl+K)"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Quick search…</span>
+              <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/10 text-zinc-300">
+                ⌘K
+              </kbd>
+            </button>
             <a
               href="/"
               onClick={(e) => {
@@ -284,33 +334,39 @@ export const DocsPage: React.FC<DocsPageProps> = ({
         </div>
       </header>
 
-      <div className="flex-1 max-w-[1480px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        {/* ─── TAB 1: APP GUIDE & QUICK START ─── */}
+      <div className="flex-1 max-w-[1520px] w-full mx-auto px-4 sm:px-6">
+        {/* ─── TAB 1: VISUAL APP GUIDE (PINNED LEFT RAIL) ─── */}
         {activeView === 'guide' && (
           <div className="flex flex-col lg:flex-row gap-8 items-start">
-            <aside className="hidden lg:block w-56 shrink-0 sticky top-20 space-y-5">
-              <div className="space-y-1">
-                <p className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
-                  Documentation
+            {/* Pinned Independent-Scroll Left Sidebar */}
+            <aside className="hidden lg:flex flex-col w-60 shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] overflow-y-auto dc-docs-sidebar py-6 pr-4 border-r border-white/[0.07] space-y-5">
+              <div className="space-y-0.5">
+                <p className="px-2.5 pb-2 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                  On This Page
                 </p>
-                {[
-                  { href: '#quickstart', label: 'Quick Start' },
-                  { href: '#architecture', label: 'Architecture' },
-                  { href: '#auth-modes', label: 'Auth & Error Codes' },
-                  ...GUIDE_SECTIONS.map((s) => ({ href: `#${s.id}`, label: s.title })),
-                  { href: '#env-vars', label: 'Environment (.env)' },
-                ].map((link) => (
-                  <a
-                    key={link.href}
-                    href={link.href}
-                    className="block px-2.5 py-1.5 rounded-lg text-[13px] font-medium text-zinc-400 hover:text-white hover:bg-white/[0.04] transition truncate"
-                  >
-                    {link.label}
-                  </a>
-                ))}
+                {guideLinks.map((link) => {
+                  const isCur = activeGuideId === link.id;
+                  return (
+                    <button
+                      key={link.id}
+                      type="button"
+                      onClick={() => jumpToGuideSection(link.id)}
+                      className={`w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-[13px] transition border-l-2 ${
+                        isCur
+                          ? 'border-[#f06a6a] bg-[#f06a6a]/10 text-white font-semibold'
+                          : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.04]'
+                      }`}
+                    >
+                      <span className="truncate">{link.label}</span>
+                      {'badge' in link && link.badge && (
+                        <span className="text-[10px] font-mono text-zinc-500 shrink-0">{link.badge}</span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
-              <div className="pt-4 border-t border-white/10 space-y-2">
+              <div className="pt-4 border-t border-white/[0.08] space-y-2 mt-auto">
                 <button
                   type="button"
                   onClick={() => switchTab('api')}
@@ -329,27 +385,68 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                 >
                   <span className="inline-flex items-center gap-2">
                     <MapIcon className="w-3.5 h-3.5 text-[#f06a6a]" />
-                    <span>Asana Roadmap</span>
+                    <span>1-Year Roadmap</span>
                   </span>
                   <ChevronRight className="w-3.5 h-3.5 text-zinc-400" />
                 </button>
               </div>
             </aside>
 
-            <main className="flex-1 min-w-0 max-w-4xl space-y-8">
-              {/* Clean Editorial Header */}
-              <div className="space-y-3 pb-6 border-b border-white/10">
-                <div className="inline-flex items-center gap-2 text-xs font-medium text-emerald-400">
+            <main className="flex-1 min-w-0 max-w-4xl py-6 space-y-10">
+              {/* Crisp Hero */}
+              <div className="space-y-3 pb-7 border-b border-white/[0.08]">
+                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/25 text-xs font-medium text-emerald-400">
                   <Shield className="w-3.5 h-3.5" />
-                  <span>All hostnames, tokens &amp; vault paths are automatically redacted</span>
+                  <span>All hostnames, credentials &amp; private slugs are redacted automatically</span>
                 </div>
-                <h1 className="dc-docs-heading text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-                  Lumio Developer Guide
+                <h1 className="dc-docs-heading text-3xl sm:text-4xl font-bold text-white tracking-tight">
+                  Lumio Documentation
                 </h1>
                 <p className="text-[15px] text-zinc-400 leading-relaxed max-w-2xl">
-                  A clean, plain-English overview of Lumio&apos;s streaming architecture, authentication modes, and
-                  deployment settings across Web, Android, and Docker.
+                  Visual overview of Lumio&apos;s streaming pipeline, authentication model, and configuration across
+                  Web, Android, and Docker.
                 </p>
+
+                {/* Quick Jump Visual Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
+                  {[
+                    {
+                      icon: Rocket,
+                      color: 'text-[#f06a6a]',
+                      title: '3-Step Quick Start',
+                      desc: 'Authenticate & stream in 60 seconds',
+                      onClick: () => jumpToGuideSection('quickstart'),
+                    },
+                    {
+                      icon: Code2,
+                      color: 'text-[#2dd4bf]',
+                      title: `${totalEndpoints} API Routes`,
+                      desc: 'Syntax-highlighted cURL & JSON',
+                      onClick: () => switchTab('api'),
+                    },
+                    {
+                      icon: MapIcon,
+                      color: 'text-amber-400',
+                      title: '1-Year Roadmap',
+                      desc: 'List, Board & Timeline workspace',
+                      onClick: () => switchTab('roadmap'),
+                    },
+                  ].map((card) => (
+                    <button
+                      key={card.title}
+                      type="button"
+                      onClick={card.onClick}
+                      className="dc-docs-card p-4 rounded-xl text-left hover:border-[#f06a6a]/45 transition group space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between">
+                        <card.icon className={`w-4 h-4 ${card.color}`} />
+                        <ArrowRight className="w-3.5 h-3.5 text-zinc-500 group-hover:translate-x-0.5 transition" />
+                      </div>
+                      <p className="dc-docs-heading text-sm font-bold text-white">{card.title}</p>
+                      <p className="text-xs text-zinc-400">{card.desc}</p>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* 3-Step Quick Start */}
@@ -371,59 +468,86 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                           <p className="text-sm text-zinc-400 leading-relaxed mt-0.5">{st.summary}</p>
                         </div>
                       </div>
-                      <div className="dc-docs-code dc-on-dark rounded-lg overflow-hidden">
-                        <div className="dc-docs-code-header px-3.5 py-2 flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-mono text-zinc-400">cURL</span>
-                          <button
-                            type="button"
-                            onClick={() => copyText(`qs-${st.step}`, st.snippet)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[11px] font-mono transition"
-                          >
-                            {copiedId === `qs-${st.step}` ? (
-                              <>
-                                <Check className="w-3 h-3 text-emerald-400" />
-                                <span className="text-emerald-300">Copied</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                <span>Copy</span>
-                              </>
-                            )}
-                          </button>
-                        </div>
-                        <pre className="p-3.5 text-xs font-mono overflow-x-auto leading-relaxed">
-                          {st.snippet}
-                        </pre>
-                      </div>
+                      <CodeBlock code={st.snippet} language="bash" label="Redacted cURL" />
                     </div>
                   ))}
                 </div>
               </section>
 
-              {/* System Architecture */}
+              {/* Interactive Visual Architecture Pipeline */}
               <section id="architecture" className="space-y-4 scroll-mt-20">
-                <div className="flex items-center gap-2.5">
-                  <Layers className="w-4 h-4 text-[#2dd4bf]" />
-                  <h2 className="dc-docs-heading text-xl font-bold text-white">System Architecture</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Layers className="w-4 h-4 text-[#2dd4bf]" />
+                    <h2 className="dc-docs-heading text-xl font-bold text-white">Interactive Architecture</h2>
+                  </div>
+                  <span className="text-xs text-zinc-400 hidden sm:inline">Click any tier to inspect</span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                  {ARCHITECTURE_NODES.map((node) => (
-                    <div key={node.name} className="dc-docs-card p-4 rounded-xl space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[#f06a6a]">
-                          {node.tier}
-                        </span>
-                        <span className="text-[11px] font-mono text-zinc-400 truncate">{node.role}</span>
+
+                <div className="dc-docs-card rounded-xl p-5 space-y-5">
+                  {/* Visual Pipeline Flow */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+                    {ARCHITECTURE_NODES.map((node, idx) => {
+                      const Icon = ARCH_ICONS[idx % ARCH_ICONS.length];
+                      const active = selectedArchIdx === idx;
+                      return (
+                        <button
+                          key={node.name}
+                          type="button"
+                          onClick={() => setSelectedArchIdx(idx)}
+                          className={`p-3 rounded-xl border text-left transition space-y-2 ${
+                            active
+                              ? 'border-[#f06a6a] bg-[#f06a6a]/10'
+                              : 'dc-docs-panel hover:border-white/20'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <Icon className={`w-4 h-4 ${active ? 'text-[#f06a6a]' : 'text-[#2dd4bf]'}`} />
+                            <span className="text-[10px] font-mono text-zinc-500">0{idx + 1}</span>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+                              {node.tier}
+                            </p>
+                            <p className="dc-docs-heading text-xs font-bold text-white leading-snug mt-0.5">
+                              {node.name}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Selected Node Inspector */}
+                  <AnimatePresence mode="wait">
+                    <motion.div
+                      key={selectedArchNode.name}
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.16 }}
+                      className="dc-docs-panel rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 rounded-md bg-[#f06a6a]/15 text-[#f06a6a] text-[10.5px] font-mono font-bold uppercase">
+                            {selectedArchNode.tier}
+                          </span>
+                          <h3 className="dc-docs-heading text-base font-bold text-white">
+                            {selectedArchNode.name}
+                          </h3>
+                          <span className="text-xs font-mono text-zinc-400 hidden sm:inline">
+                            · {selectedArchNode.role}
+                          </span>
+                        </div>
+                        <p className="text-sm text-zinc-400 leading-relaxed">{selectedArchNode.detail}</p>
                       </div>
-                      <h3 className="dc-docs-heading text-[15px] font-bold text-white">{node.name}</h3>
-                      <p className="text-[13.5px] text-zinc-400 leading-relaxed">{node.detail}</p>
-                    </div>
-                  ))}
+                    </motion.div>
+                  </AnimatePresence>
                 </div>
               </section>
 
-              {/* Auth Modes & Error Codes */}
+              {/* Auth Modes & HTTP Status Matrix */}
               <section id="auth-modes" className="space-y-5 scroll-mt-20">
                 <div className="flex items-center gap-2.5">
                   <Shield className="w-4 h-4 text-[#f06a6a]" />
@@ -436,11 +560,11 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs sm:text-[13px]">
                       <thead>
-                        <tr className="border-b border-white/10 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                        <tr className="border-b border-white/[0.08] text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dc-docs-subpanel">
                           <th className="py-3 px-4">Mode</th>
                           <th className="py-3 px-4">Client</th>
                           <th className="py-3 px-4">Header / Query</th>
-                          <th className="py-3 px-4">Behavior</th>
+                          <th className="py-3 px-4">Lifecycle</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/[0.07]">
@@ -478,10 +602,10 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                 </div>
               </section>
 
-              {/* Feature Deep-Dive Sections */}
+              {/* Feature Deep-Dives */}
               {GUIDE_SECTIONS.map((sec) => (
                 <section key={sec.id} id={sec.id} className="dc-docs-card rounded-xl p-5 sm:p-6 space-y-4 scroll-mt-20">
-                  <div className="space-y-1 pb-3.5 border-b border-white/10">
+                  <div className="space-y-1 pb-3.5 border-b border-white/[0.08]">
                     <span className="text-[11px] font-mono font-semibold uppercase tracking-wider text-[#f06a6a]">
                       {sec.badge}
                     </span>
@@ -491,54 +615,25 @@ export const DocsPage: React.FC<DocsPageProps> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {sec.bullets.map((b) => (
-                      <div key={b.label} className="space-y-1">
+                      <div key={b.label} className="dc-docs-panel p-3.5 rounded-xl space-y-1">
                         <p className="dc-docs-heading text-sm font-bold text-white">{b.label}</p>
-                        <p className="text-[13.5px] text-zinc-400 leading-relaxed">{b.detail}</p>
+                        <p className="text-[13px] text-zinc-400 leading-relaxed">{b.detail}</p>
                       </div>
                     ))}
                   </div>
 
-                  {sec.code && (
-                    <div className="dc-docs-code dc-on-dark rounded-lg overflow-hidden">
-                      <div className="dc-docs-code-header px-3.5 py-2 flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-mono text-zinc-400">
-                          <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                          <span>{sec.code.label}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => copyText(sec.id, sec.code!.content)}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[11px] font-mono transition"
-                        >
-                          {copiedId === sec.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-emerald-400" />
-                              <span className="text-emerald-300">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <pre className="p-4 text-xs font-mono overflow-x-auto leading-relaxed">
-                        {sec.code.content}
-                      </pre>
-                    </div>
-                  )}
+                  {sec.code && <CodeBlock code={sec.code.content} language="bash" label={sec.code.label} />}
                 </section>
               ))}
 
               {/* Environment Variables */}
               <section id="env-vars" className="dc-docs-card rounded-xl overflow-hidden scroll-mt-20">
-                <div className="p-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/10">
+                <div className="p-5 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
                   <div className="flex items-center gap-2.5">
                     <KeyRound className="w-4 h-4 text-amber-400 shrink-0" />
                     <div>
                       <h2 className="dc-docs-heading text-lg font-bold text-white">Environment Variables (.env)</h2>
-                      <p className="text-xs text-zinc-400">Secrets stay strictly on your private server</p>
+                      <p className="text-xs text-zinc-400">Private secrets stay strictly on your server</p>
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
@@ -564,9 +659,9 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs sm:text-[13px]">
                     <thead>
-                      <tr className="border-b border-white/10 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      <tr className="border-b border-white/[0.08] text-[11px] font-semibold uppercase tracking-wider text-zinc-400 dc-docs-subpanel">
                         <th className="py-2.5 px-5">Variable</th>
-                        <th className="py-2.5 px-4">Default / Placeholder</th>
+                        <th className="py-2.5 px-4">Placeholder</th>
                         <th className="py-2.5 px-5">Description</th>
                       </tr>
                     </thead>
@@ -590,14 +685,14 @@ export const DocsPage: React.FC<DocsPageProps> = ({
           </div>
         )}
 
-        {/* ─── TAB 2: STRIPE / MINTLIFY-STYLE API REFERENCE ─── */}
+        {/* ─── TAB 2: INTERACTIVE API REFERENCE (PINNED LEFT RAIL) ─── */}
         {activeView === 'api' && (
           <div className="flex flex-col lg:flex-row gap-7 items-start">
-            {/* Clean Minimal Left Sidebar */}
-            <aside className="w-full lg:w-60 shrink-0 lg:sticky lg:top-20 space-y-4">
+            {/* Pinned Independent-Scroll Left API Rail */}
+            <aside className="w-full lg:w-64 shrink-0 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] lg:overflow-y-auto dc-docs-sidebar py-5 lg:pr-4 lg:border-r lg:border-white/[0.07] space-y-4">
               <div className="space-y-0.5">
-                <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
-                  API Groups
+                <p className="px-3 pb-2 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                  API Domains
                 </p>
                 <button
                   type="button"
@@ -632,29 +727,35 @@ export const DocsPage: React.FC<DocsPageProps> = ({
 
               <div className="dc-docs-card rounded-xl p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
                     Base URL
                   </span>
                   <button
                     type="button"
                     onClick={() => copyText('base-url', REDACTED_BASE_URL)}
-                    className="text-[11px] font-mono text-[#f06a6a] hover:underline"
+                    className="inline-flex items-center gap-1 text-[11px] font-mono text-[#f06a6a] hover:underline"
                   >
-                    {copiedId === 'base-url' ? 'Copied' : 'Copy'}
+                    {copiedId === 'base-url' ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <span>Copy</span>
+                    )}
                   </button>
                 </div>
                 <code className="block text-[11.5px] font-mono text-[#2dd4bf] break-all">
                   {REDACTED_BASE_URL}
                 </code>
                 <p className="text-[11px] text-zinc-500 leading-relaxed">
-                  Secrets, real IPs &amp; Vault paths are always redacted in snippets.
+                  Real IPs, tokens &amp; vault slugs stay redacted in every snippet.
                 </p>
               </div>
             </aside>
 
-            {/* Clean Main API Reference Column */}
-            <main className="flex-1 min-w-0 w-full space-y-5">
-              {/* Sleek Compact Filter Bar */}
+            {/* Main API Reference List */}
+            <main className="flex-1 min-w-0 w-full py-5 space-y-5">
               <div className="dc-docs-card rounded-xl p-3.5 flex flex-col xl:flex-row xl:items-center gap-3">
                 <div className="relative flex-1">
                   <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -662,7 +763,7 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Filter endpoints by path, param, or description..."
+                    placeholder="Filter endpoints by path, param, or keyword…"
                     className="dc-docs-input w-full pl-9 pr-3 py-2 rounded-lg text-[13px]"
                   />
                 </div>
@@ -708,12 +809,12 @@ export const DocsPage: React.FC<DocsPageProps> = ({
               {filteredGroups.length === 0 ? (
                 <div className="dc-docs-card rounded-xl p-12 text-center space-y-2">
                   <p className="dc-docs-heading text-base font-bold text-white">No endpoints found</p>
-                  <p className="text-sm text-zinc-400">Try clearing your search query or switching filters.</p>
+                  <p className="text-sm text-zinc-400">Clear your search query or switch filters above.</p>
                 </div>
               ) : (
                 filteredGroups.map((group) => (
                   <section key={group.id} className="dc-docs-card rounded-xl overflow-hidden">
-                    <div className="px-5 py-3.5 border-b border-white/10 flex flex-wrap items-baseline justify-between gap-2">
+                    <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-baseline justify-between gap-2 dc-ws-section-hdr">
                       <div>
                         <h2 className="dc-docs-heading text-[16px] font-bold text-white">{group.title}</h2>
                         <p className="text-xs text-zinc-400 mt-0.5">{group.subtitle}</p>
@@ -733,7 +834,7 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                         const codeContent = activeCodeTab === 'curl' ? curlSnippet : responsePreview;
 
                         return (
-                          <div key={rowKey} className={isOpen ? 'dc-asana-row-selected' : ''}>
+                          <div key={rowKey} className={isOpen ? 'dc-ws-row-selected' : ''}>
                             <button
                               type="button"
                               onClick={() => setExpandedKey(isOpen ? null : rowKey)}
@@ -768,112 +869,105 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                               </div>
                             </button>
 
-                            {/* Stripe-Style 2-Column Expanded Inspector */}
-                            {isOpen && (
-                              <div className="dc-docs-subpanel px-5 py-5 border-t border-white/10 grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-                                {/* Left Spec Column */}
-                                <div className="xl:col-span-6 space-y-4">
-                                  <div className="space-y-1.5">
-                                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-                                      <span className="text-zinc-400">Auth:</span>
-                                      <span className={`font-semibold ${ACCESS_LABEL_STYLE[ep.access]}`}>
-                                        {ep.access}
-                                      </span>
-                                      {ep.permission && (
-                                        <span className="px-2 py-0.5 rounded dc-docs-panel text-zinc-300">
-                                          perm:{ep.permission}
-                                        </span>
-                                      )}
-                                    </div>
-                                    <p className="text-[14px] text-zinc-300 leading-relaxed">{ep.summary}</p>
-                                  </div>
-
-                                  {ep.query && ep.query.length > 0 && (
-                                    <div className="space-y-2 pt-2 border-t border-white/[0.08]">
-                                      <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                                        Query Parameters
-                                      </p>
-                                      <div className="flex flex-wrap gap-1.5">
-                                        {ep.query.map((q) => (
-                                          <code
-                                            key={q}
-                                            className="px-2 py-0.5 rounded-md dc-docs-panel text-[#2dd4bf] font-mono text-xs"
-                                          >
-                                            {q}
-                                          </code>
-                                        ))}
+                            <AnimatePresence initial={false}>
+                              {isOpen && (
+                                <motion.div
+                                  initial={{ opacity: 0, height: 0 }}
+                                  animate={{ opacity: 1, height: 'auto' }}
+                                  exit={{ opacity: 0, height: 0 }}
+                                  transition={{ duration: 0.18 }}
+                                  className="overflow-hidden"
+                                >
+                                  <div className="dc-docs-subpanel px-5 py-5 border-t border-white/[0.08] grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+                                    {/* Left Spec Column */}
+                                    <div className="xl:col-span-6 space-y-4">
+                                      <div className="space-y-1.5">
+                                        <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                                          <span className="text-zinc-400">Access:</span>
+                                          <span className={`font-semibold ${ACCESS_LABEL_STYLE[ep.access]}`}>
+                                            {ep.access}
+                                          </span>
+                                          {ep.permission && (
+                                            <span className="px-2 py-0.5 rounded dc-docs-panel text-zinc-300">
+                                              perm:{ep.permission}
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="text-[14px] text-zinc-300 leading-relaxed">{ep.summary}</p>
                                       </div>
-                                    </div>
-                                  )}
 
-                                  {ep.body && (
-                                    <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
-                                      <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                                        Request Body
-                                      </p>
-                                      <code className="block p-2.5 rounded-lg dc-docs-panel text-xs font-mono text-amber-400 break-words leading-relaxed">
-                                        {ep.body}
-                                      </code>
-                                    </div>
-                                  )}
-                                </div>
-
-                                {/* Right Unified Tabbed Dark Console */}
-                                <div className="xl:col-span-6 dc-docs-code dc-on-dark rounded-xl overflow-hidden">
-                                  <div className="dc-docs-code-header px-3 py-2 flex items-center justify-between gap-2">
-                                    <div className="inline-flex items-center gap-1">
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCodeTabByKey((prev) => ({ ...prev, [rowKey]: 'curl' }))
-                                        }
-                                        className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition ${
-                                          activeCodeTab === 'curl'
-                                            ? 'dc-code-tab-active'
-                                            : 'text-zinc-400 hover:text-zinc-200'
-                                        }`}
-                                      >
-                                        cURL
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setCodeTabByKey((prev) => ({ ...prev, [rowKey]: 'response' }))
-                                        }
-                                        className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition ${
-                                          activeCodeTab === 'response'
-                                            ? 'dc-code-tab-active'
-                                            : 'text-zinc-400 hover:text-zinc-200'
-                                        }`}
-                                      >
-                                        200 OK
-                                      </button>
-                                    </div>
-
-                                    <button
-                                      type="button"
-                                      onClick={() => copyText(`${rowKey}:${activeCodeTab}`, codeContent)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/15 text-[11px] font-mono transition"
-                                    >
-                                      {copiedId === `${rowKey}:${activeCodeTab}` ? (
-                                        <>
-                                          <Check className="w-3 h-3 text-emerald-400" />
-                                          <span className="text-emerald-300">Copied</span>
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Copy className="w-3 h-3" />
-                                          <span>Copy</span>
-                                        </>
+                                      {ep.query && ep.query.length > 0 && (
+                                        <div className="space-y-2 pt-2 border-t border-white/[0.08]">
+                                          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                                            Query Parameters
+                                          </p>
+                                          <div className="flex flex-wrap gap-1.5">
+                                            {ep.query.map((q) => (
+                                              <code
+                                                key={q}
+                                                className="px-2 py-0.5 rounded-md dc-docs-panel text-[#2dd4bf] font-mono text-xs"
+                                              >
+                                                {q}
+                                              </code>
+                                            ))}
+                                          </div>
+                                        </div>
                                       )}
-                                    </button>
+
+                                      {ep.body && (
+                                        <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
+                                          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                                            Request Body
+                                          </p>
+                                          <code className="block p-2.5 rounded-lg dc-docs-panel text-xs font-mono text-amber-400 break-words leading-relaxed">
+                                            {ep.body}
+                                          </code>
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* Right Syntax-Highlighted Tabbed Console */}
+                                    <div className="xl:col-span-6">
+                                      <CodeBlock
+                                        code={codeContent}
+                                        language={activeCodeTab === 'curl' ? 'bash' : 'json'}
+                                        maxHeightClass="max-h-[300px]"
+                                        headerLeft={
+                                          <div className="inline-flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setCodeTabByKey((prev) => ({ ...prev, [rowKey]: 'curl' }))
+                                              }
+                                              className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition ${
+                                                activeCodeTab === 'curl'
+                                                  ? 'dc-code-tab-active'
+                                                  : 'text-zinc-400 hover:text-zinc-200'
+                                              }`}
+                                            >
+                                              cURL
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setCodeTabByKey((prev) => ({ ...prev, [rowKey]: 'response' }))
+                                              }
+                                              className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-semibold transition ${
+                                                activeCodeTab === 'response'
+                                                  ? 'dc-code-tab-active'
+                                                  : 'text-zinc-400 hover:text-zinc-200'
+                                              }`}
+                                            >
+                                              200 OK
+                                            </button>
+                                          </div>
+                                        }
+                                      />
+                                    </div>
                                   </div>
-                                  <pre className="p-4 text-[12px] font-mono overflow-x-auto leading-relaxed max-h-[300px]">
-                                    {codeContent}
-                                  </pre>
-                                </div>
-                              </div>
-                            )}
+                                </motion.div>
+                              )}
+                            </AnimatePresence>
                           </div>
                         );
                       })}
@@ -885,15 +979,35 @@ export const DocsPage: React.FC<DocsPageProps> = ({
           </div>
         )}
 
-        {/* ─── TAB 3: ASANA-STYLE 1-YEAR ROADMAP WORKSPACE ─── */}
+        {/* ─── TAB 3: INTERACTIVE 1-YEAR ROADMAP WORKSPACE ─── */}
         {activeView === 'roadmap' && (
           <RoadmapView
             currentUsername={currentUsername}
             isAdmin={isAdmin}
+            focusItemId={externalRoadmapFocusId}
+            onClearFocusItem={() => setExternalRoadmapFocusId(null)}
             onNotify={onNotify}
           />
         )}
       </div>
+
+      {/* ⌘K / Ctrl+K Global Command Palette */}
+      <DocsCommandPalette
+        open={cmdOpen}
+        onOpenChange={setCmdOpen}
+        onJumpGuide={jumpToGuideSection}
+        onJumpEndpoint={(groupId, key) => {
+          setActiveView('api');
+          setSelectedGroup(groupId);
+          setExpandedKey(key);
+          if (onChangeRoute) onChangeRoute('/docs');
+        }}
+        onJumpRoadmap={(itemId) => {
+          setActiveView('roadmap');
+          setExternalRoadmapFocusId(itemId);
+          if (onChangeRoute) onChangeRoute('/roadmap');
+        }}
+      />
     </div>
   );
 };

@@ -1106,4 +1106,84 @@ export const api = {
       body: JSON.stringify(payload),
     });
   },
+
+  // Live 1-Year Roadmap (MongoDB-synced across Web & Android)
+  async getRoadmapState(): Promise<{
+    custom_items: Array<{
+      id: string;
+      title: string;
+      quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+      month: number;
+      track: string;
+      type: 'feature' | 'upgrade' | 'migration';
+      priority: 'P0' | 'P1' | 'P2' | 'Research';
+      status: 'planned' | 'in_progress' | 'shipped' | 'under_review' | 'deferred';
+      summary: string;
+      deliverables: string[];
+      is_custom?: boolean;
+    }>;
+    overrides: Record<string, Record<string, unknown>>;
+    votes: Record<string, { count: number; voted: boolean }>;
+    comments_by_item: Record<
+      string,
+      Array<{
+        comment_id: string;
+        item_id: string;
+        author_username: string;
+        author_display_name: string;
+        author_role: string;
+        author_avatar?: string;
+        tag: 'note' | 'idea' | 'priority' | 'question' | 'blocker';
+        body: string;
+        created_at: string;
+      }>
+    >;
+    total_comments: number;
+  }> {
+    return request('/api/roadmap/state');
+  },
+
+  async toggleRoadmapVote(itemId: string): Promise<{ item_id: string; voted: boolean; count: number }> {
+    return request(`/api/roadmap/items/${encodeURIComponent(itemId)}/vote`, {
+      method: 'POST',
+    });
+  },
+
+  async addRoadmapComment(
+    itemId: string,
+    payload: { body: string; tag?: 'note' | 'idea' | 'priority' | 'question' | 'blocker' }
+  ): Promise<{
+    comment: {
+      comment_id: string;
+      item_id: string;
+      author_username: string;
+      author_display_name: string;
+      author_role: string;
+      author_avatar?: string;
+      tag: 'note' | 'idea' | 'priority' | 'question' | 'blocker';
+      body: string;
+      created_at: string;
+    };
+  }> {
+    return request(`/api/roadmap/items/${encodeURIComponent(itemId)}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async deleteRoadmapComment(commentId: string): Promise<void> {
+    await request(`/api/roadmap/comments/${encodeURIComponent(commentId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async updateRoadmapItem(
+    itemId: string,
+    patch: { status?: string; priority?: string; admin_note?: string }
+  ): Promise<{ item_id: string }> {
+    return request(`/api/roadmap/items/${encodeURIComponent(itemId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+  },
 };

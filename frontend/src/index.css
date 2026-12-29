@@ -1026,28 +1026,28 @@ video:-webkit-full-screen::cue {
   }
 }
 
-/* ─── Refined Editorial Docs, Stripe-Style API Explorer & Asana Roadmap Surfaces ─── */
+/* ─── Editorial Docs, Interactive API Explorer & Roadmap Workspace Surfaces ─── */
 .dc-docs-root {
-  font-family: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background-color: #0d0f12;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: #0b0d11;
   color: #e5e7eb;
-  --docs-bg: #0d0f12;
-  --docs-surface: #14171d;
-  --docs-elevated: #1b1f27;
-  --docs-hover: rgba(255, 255, 255, 0.035);
+  --docs-bg: #0b0d11;
+  --docs-surface: #12151c;
+  --docs-elevated: #181c24;
+  --docs-hover: rgba(255, 255, 255, 0.038);
   --docs-border: rgba(255, 255, 255, 0.085);
   --docs-border-strong: rgba(255, 255, 255, 0.14);
   --docs-ink: #f3f4f6;
   --docs-muted: #9ca3af;
   --docs-subtle: #6b7280;
-  --docs-coral: #f06a6a;
+  --docs-accent: #f06a6a;
   --docs-teal: #2dd4bf;
 }
 .dc-docs-root h1,
 .dc-docs-root h2,
 .dc-docs-root h3,
 .dc-docs-root .dc-docs-heading {
-  font-family: "Manrope", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
   letter-spacing: -0.022em;
 }
 .dc-docs-root code,
@@ -1057,10 +1057,14 @@ video:-webkit-full-screen::cue {
 }
 
 .dc-docs-topbar {
-  background: rgba(13, 15, 18, 0.88);
+  background: rgba(11, 13, 17, 0.88);
   border-bottom: 1px solid var(--docs-border);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
+}
+.dc-docs-sidebar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(156, 163, 175, 0.22) transparent;
 }
 .dc-docs-card {
   background-color: var(--docs-surface);
@@ -1072,11 +1076,11 @@ video:-webkit-full-screen::cue {
   border: 1px solid var(--docs-border);
 }
 .dc-docs-subpanel {
-  background-color: #101318;
+  background-color: #0e1117;
   border-color: var(--docs-border);
 }
 .dc-docs-input {
-  background-color: #101318;
+  background-color: #0e1117;
   border: 1px solid var(--docs-border-strong);
   color: var(--docs-ink);
 }
@@ -1089,7 +1093,7 @@ video:-webkit-full-screen::cue {
   box-shadow: 0 0 0 3px rgba(240, 106, 106, 0.14);
 }
 .dc-docs-code {
-  background-color: #0b0d11 !important;
+  background-color: #090b10 !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
   color: #e5e7eb !important;
 }
@@ -1097,17 +1101,13 @@ video:-webkit-full-screen::cue {
   background-color: rgba(255, 255, 255, 0.03) !important;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
 }
-.dc-docs-code pre,
-.dc-docs-code code {
-  color: #e5e7eb !important;
-}
 .dc-docs-tab-active {
   background-color: rgba(240, 106, 106, 0.14);
   border: 1px solid rgba(240, 106, 106, 0.42);
   color: #ffffff;
 }
 .dc-docs-cta {
-  background: linear-gradient(135deg, #f06a6a 0%, #e15263 100%);
+  background: linear-gradient(135deg, #f06a6a 0%, #df4e63 100%);
   color: #ffffff;
   box-shadow: 0 6px 18px -8px rgba(240, 106, 106, 0.65);
 }
@@ -1122,32 +1122,46 @@ video:-webkit-full-screen::cue {
 .dc-method-patch { background: rgba(167, 139, 250, 0.14); color: #c4b5fd; border-color: rgba(196, 181, 253, 0.32); }
 .dc-method-delete { background: rgba(244, 63, 94, 0.14); color: #fb7185; border-color: rgba(251, 113, 133, 0.32); }
 
-/* Asana Workspace Row & Slide-Over Drawer */
-.dc-asana-row {
+/* Workspace Row, Section Header & Slide-Over Drawer */
+.dc-ws-row {
   border-bottom: 1px solid var(--docs-border);
   transition: background-color 0.14s ease;
 }
-.dc-asana-row:hover {
+.dc-ws-row:hover {
   background-color: var(--docs-hover);
 }
-.dc-asana-row-selected {
+.dc-ws-row-selected {
   background-color: rgba(240, 106, 106, 0.085) !important;
 }
-.dc-asana-section-hdr {
+.dc-ws-section-hdr {
   background-color: rgba(255, 255, 255, 0.02);
   border-bottom: 1px solid var(--docs-border);
 }
-.dc-asana-drawer {
-  background-color: #14171d;
+.dc-ws-drawer {
+  background-color: #12151c;
   border-left: 1px solid var(--docs-border-strong);
-  box-shadow: -20px 0 50px -20px rgba(0, 0, 0, 0.75);
+  box-shadow: -20px 0 50px -20px rgba(0, 0, 0, 0.78);
 }
 .dc-code-tab-active {
   background-color: rgba(255, 255, 255, 0.14) !important;
   color: #ffffff !important;
 }
 
-/* Light Paper Mode (Warm Asana / Stripe Alabaster Canvas — WCAG AA Contrast) */
+/* Command Palette (cmdk) Styling */
+[cmdk-group-heading] {
+  padding: 6px 12px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--docs-subtle);
+}
+[cmdk-item][data-selected="true"] {
+  background-color: rgba(240, 106, 106, 0.14);
+  color: var(--docs-ink);
+}
+
+/* Light Paper Mode (Warm Crisp Alabaster Canvas — WCAG AA Contrast) */
 html[data-theme="light"] .dc-docs-root {
   background-color: #f6f7f9 !important;
   background-image: none !important;
@@ -1161,7 +1175,7 @@ html[data-theme="light"] .dc-docs-root {
   --docs-ink: #111827;
   --docs-muted: #4b5563;
   --docs-subtle: #6b7280;
-  --docs-coral: #e05252;
+  --docs-accent: #e05252;
   --docs-teal: #0d9488;
 }
 html[data-theme="light"] .dc-docs-topbar {
@@ -1202,15 +1216,15 @@ html[data-theme="light"] .dc-docs-cta,
 html[data-theme="light"] .dc-docs-cta * {
   color: #ffffff !important;
 }
-html[data-theme="light"] .dc-asana-drawer {
+html[data-theme="light"] .dc-ws-drawer {
   background-color: #ffffff !important;
   border-left: 1px solid #e5e7eb !important;
   box-shadow: -16px 0 40px -20px rgba(15, 23, 42, 0.18) !important;
 }
-html[data-theme="light"] .dc-asana-row-selected {
+html[data-theme="light"] .dc-ws-row-selected {
   background-color: rgba(224, 82, 82, 0.07) !important;
 }
-html[data-theme="light"] .dc-asana-section-hdr {
+html[data-theme="light"] .dc-ws-section-hdr {
   background-color: #f8fafc !important;
   border-bottom: 1px solid #e5e7eb !important;
 }
@@ -1219,6 +1233,21 @@ html[data-theme="light"] .dc-docs-root [class*="text-[#2dd4bf]"] {
 }
 html[data-theme="light"] .dc-docs-root [class*="text-[#f06a6a]"] {
   color: #d93d4e !important;
+}
+html[data-theme="light"] .dc-method-get { background: #ecfdf5 !important; color: #047857 !important; border-color: #a7f3d0 !important; }
+html[data-theme="light"] .dc-method-post { background: #eff6ff !important; color: #1d4ed8 !important; border-color: #bfdbfe !important; }
+html[data-theme="light"] .dc-method-put { background: #fffbeb !important; color: #b45309 !important; border-color: #fde68a !important; }
+html[data-theme="light"] .dc-method-patch { background: #f5f3ff !important; color: #6d28d9 !important; border-color: #ddd6fe !important; }
+html[data-theme="light"] .dc-method-delete { background: #fff1f2 !important; color: #be123c !important; border-color: #fecdd3 !important; }
+
+html[data-theme="light"] .dc-docs-code {
+  background-color: #0f1219 !important;
+  border: 1px solid #1f2937 !important;
+  color: #f3f4f6 !important;
+}
+html[data-theme="light"] .dc-docs-code-header {
+  background-color: rgba(255, 255, 255, 0.04) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
 }
 html[data-theme="light"] .dc-docs-code .dc-code-tab-active {
   background-color: rgba(255, 255, 255, 0.18) !important;
@@ -1229,30 +1258,10 @@ html[data-theme="light"] .dc-docs-code button:not(.dc-code-tab-active) {
   border-color: transparent !important;
   color: #9ca3af !important;
 }
-html[data-theme="light"] .dc-method-get { background: #ecfdf5 !important; color: #047857 !important; border-color: #a7f3d0 !important; }
-html[data-theme="light"] .dc-method-post { background: #eff6ff !important; color: #1d4ed8 !important; border-color: #bfdbfe !important; }
-html[data-theme="light"] .dc-method-put { background: #fffbeb !important; color: #b45309 !important; border-color: #fde68a !important; }
-html[data-theme="light"] .dc-method-patch { background: #f5f3ff !important; color: #6d28d9 !important; border-color: #ddd6fe !important; }
-html[data-theme="light"] .dc-method-delete { background: #fff1f2 !important; color: #be123c !important; border-color: #fecdd3 !important; }
-
-html[data-theme="light"] .dc-docs-code {
-  background-color: #111318 !important;
-  border: 1px solid #1f2937 !important;
+html[data-theme="light"] .dc-docs-code .dc-code-copy-btn {
+  background-color: rgba(255, 255, 255, 0.09) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
   color: #f3f4f6 !important;
-}
-html[data-theme="light"] .dc-docs-code-header {
-  background-color: rgba(255, 255, 255, 0.04) !important;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1) !important;
-}
-html[data-theme="light"] .dc-docs-code pre,
-html[data-theme="light"] .dc-docs-code code,
-html[data-theme="light"] .dc-docs-code span {
-  color: #e5e7eb !important;
-}
-html[data-theme="light"] .dc-docs-code button {
-  background-color: rgba(255, 255, 255, 0.08) !important;
-  color: #f9fafb !important;
-  border-color: rgba(255, 255, 255, 0.14) !important;
 }
 html[data-theme="light"] .dc-docs-code .text-emerald-300,
 html[data-theme="light"] .dc-docs-code .text-emerald-400 {

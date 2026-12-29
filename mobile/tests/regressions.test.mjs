@@ -387,3 +387,33 @@ test('Regression: Offline videos play locally without internet loading telemetry
   assert.doesNotMatch(cinemaLib, /excludeSource:\s*'GDRIVE'/, 'Mobile Library must not hide LOCAL_READY Drive-backed movies');
   assert.match(cinemaLib, /REMOTE_ONLY/, 'Mobile Library should only filter out REMOTE_ONLY un-downloaded Drive items');
 });
+
+test('Regression: Native Mobile Roadmap & API Docs modal is wired cleanly and zero third-party Asana naming exists', () => {
+  const settings = readMobileFile('src/components/AccountSettingsModal.tsx');
+  assert.match(settings, /import \{ DocsRoadmapModal \} from '\.\/DocsRoadmapModal'/, 'AccountSettingsModal must import DocsRoadmapModal');
+  assert.match(settings, /Roadmap &amp; API Docs/, 'AccountSettingsModal must expose Roadmap & API Docs entry');
+
+  const modal = readMobileFile('src/components/DocsRoadmapModal.tsx');
+  assert.match(modal, /<LumioModal\b/, 'DocsRoadmapModal must use LumioModal');
+  assert.match(modal, /useAndroidSafeInsets\(\)/, 'DocsRoadmapModal must use useAndroidSafeInsets');
+  assert.doesNotMatch(modal, /\buseSafeAreaInsets\b/, 'DocsRoadmapModal must not call raw useSafeAreaInsets');
+  assert.match(modal, /api\.getRoadmapState\(\)/, 'DocsRoadmapModal must sync live roadmap state from backend');
+
+  const apiSrc = readMobileFile('src/services/api.ts');
+  assert.match(apiSrc, /\/api\/roadmap\/state/, 'mobile api.ts must expose /api/roadmap/state');
+  assert.match(apiSrc, /\/api\/roadmap\/items\/\$\{encodeURIComponent\(itemId\)\}\/comments/, 'mobile api.ts must expose roadmap comments endpoint');
+
+  const repoRoot = path.resolve(SRC_ROOT, '..', '..');
+  const webRoadmap = fs.readFileSync(path.join(repoRoot, 'frontend', 'src', 'components', 'docs', 'RoadmapView.tsx'), 'utf8');
+  const webDocs = fs.readFileSync(path.join(repoRoot, 'frontend', 'src', 'components', 'docs', 'DocsPage.tsx'), 'utf8');
+  const webCss = fs.readFileSync(path.join(repoRoot, 'frontend', 'src', 'index.css'), 'utf8');
+  const webData = fs.readFileSync(path.join(repoRoot, 'frontend', 'src', 'components', 'docs', 'roadmapData.ts'), 'utf8');
+
+  assert.doesNotMatch(webRoadmap, /asana/i, 'RoadmapView.tsx must contain zero Asana references');
+  assert.doesNotMatch(webDocs, /asana/i, 'DocsPage.tsx must contain zero Asana references');
+  assert.doesNotMatch(webCss, /asana/i, 'index.css must contain zero Asana references');
+  assert.match(webRoadmap, /lg:sticky/, 'RoadmapView must pin its left sidebar on desktop');
+  assert.match(webDocs, /lg:sticky/, 'DocsPage must pin its left sidebar on desktop');
+  const seedMatches = webData.match(/\['rm-q[1-4]-m\d+-\d+'/g) || [];
+  assert.ok(seedMatches.length >= 140, `Expected at least 140 seeded roadmap items, found ${seedMatches.length}`);
+});

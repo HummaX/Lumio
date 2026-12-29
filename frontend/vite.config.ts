@@ -17,6 +17,8 @@ export default defineConfig({
             if (id.includes('hls.js')) return 'vendor-hls';
             if (id.includes('@tanstack/react-query')) return 'vendor-query';
             if (id.includes('lucide-react')) return 'vendor-icons';
+            if (id.includes('framer-motion')) return 'vendor-motion';
+            if (id.includes('prism-react-renderer') || id.includes('cmdk')) return 'vendor-docs';
             if (id.includes('react-dom') || id.includes('react')) return 'vendor-react';
           }
           return undefined;

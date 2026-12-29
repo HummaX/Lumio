@@ -1,5 +1,6 @@
 import React from 'react';
-import { ArrowRight, Cpu, Database, HardDrive, MemoryStick, Radio, Sparkles } from 'lucide-react';
+import { Cell, Pie, PieChart, ResponsiveContainer } from 'recharts';
+import { ArrowRight, Clock, Cpu, Database, HardDrive, MemoryStick, Radio, Sparkles } from 'lucide-react';
 import { HealthInfo } from '../../types';
 import { formatBytes, formatUptime } from '../../utils/format';
 
@@ -8,6 +9,39 @@ interface AdminKpiCardsProps {
   healthLoaded: boolean;
   onOpenAiSection?: () => void;
 }
+
+/** Compact Recharts radial ring gauge for live hardware utilization. */
+const RadialRing: React.FC<{ value: number; color: string }> = ({ value, color }) => {
+  const clamped = Math.min(100, Math.max(0, value));
+  const data = [
+    { name: 'used', value: clamped || 1 },
+    { name: 'free', value: Math.max(0, 100 - (clamped || 1)) },
+  ];
+  return (
+    <div className="w-12 h-12 shrink-0 relative">
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie
+            data={data}
+            dataKey="value"
+            innerRadius={17}
+            outerRadius={22}
+            startAngle={90}
+            endAngle={-270}
+            stroke="none"
+            isAnimationActive={false}
+          >
+            <Cell fill={color} />
+            <Cell fill="rgba(255,255,255,0.08)" />
+          </Pie>
+        </PieChart>
+      </ResponsiveContainer>
+      <div className="absolute inset-0 flex items-center justify-center">
+        <span className="text-[10px] font-mono font-bold text-zinc-200">{Math.round(clamped)}%</span>
+      </div>
+    </div>
+  );
+};
 
 export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({
   health,
@@ -25,201 +59,197 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({
   const colab = health?.colab_ai;
   const colabConnected = Boolean(colab && (colab.connected_accounts || 0) > 0);
 
-  const cpuGrad =
-    cpuPct >= 85
-      ? 'from-rose-500 via-orange-400 to-rose-500'
-      : cpuPct >= 60
-      ? 'from-amber-400 via-orange-400 to-amber-400'
-      : 'from-violet-400 via-fuchsia-400 to-sky-400';
-  const ramGrad =
-    ramPct >= 85
-      ? 'from-rose-500 via-orange-400 to-rose-500'
-      : ramPct >= 65
-      ? 'from-amber-400 via-yellow-300 to-amber-400'
-      : 'from-cyan-400 via-sky-400 to-indigo-400';
-  const diskGrad =
-    diskUsedPct >= 88
-      ? 'from-rose-500 via-orange-400 to-rose-500'
-      : diskUsedPct >= 70
-      ? 'from-amber-400 via-orange-300 to-amber-400'
-      : 'from-emerald-400 via-teal-300 to-cyan-400';
+  const cpuColor = cpuPct >= 85 ? '#f06a6a' : cpuPct >= 60 ? '#fbbf24' : '#a78bfa';
+  const ramColor = ramPct >= 85 ? '#f06a6a' : ramPct >= 65 ? '#fbbf24' : '#38bdf8';
+  const diskColor = diskUsedPct >= 88 ? '#f06a6a' : diskUsedPct >= 70 ? '#fbbf24' : '#2dd4bf';
 
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-4">
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <section className="dc-bento-card dc-kpi-card rounded-2xl p-4 space-y-3">
+        {/* 01 · Service & DB */}
+        <section className="dc-docs-card rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-6 h-6 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center">
-                <Database className="w-3.5 h-3.5 text-sky-400" />
-              </span>
-              Service &amp; DB
+              <Database className="w-3.5 h-3.5 text-[#2dd4bf]" />
+              <span>Service &amp; DB</span>
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-sky-500/12 border border-sky-400/30 text-sky-200 font-bold">
+            <span className="px-2 py-0.5 rounded-md dc-docs-panel text-[10px] font-bold text-[#2dd4bf]">
               {(health?.db_backend || 'mongo').toUpperCase()}
             </span>
           </div>
+
           <div className="flex items-center gap-2.5">
             <span className="dc-sonar-wrap w-3 h-3 shrink-0">
               {health && <span className="dc-sonar-ring bg-emerald-400/75" />}
               <span
                 className={`relative w-2.5 h-2.5 rounded-full ${
-                  !healthLoaded
-                    ? 'bg-zinc-500 animate-pulse'
-                    : health
-                    ? 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.85)]'
-                    : 'bg-rose-400'
+                  !healthLoaded ? 'bg-zinc-500 animate-pulse' : health ? 'bg-emerald-400' : 'bg-rose-400'
                 }`}
               />
             </span>
-            <span className="font-display text-2xl font-bold text-white">
+            <span className="dc-docs-heading text-2xl font-bold text-white">
               {!healthLoaded ? 'Checking...' : health ? 'Online' : 'Offline'}
             </span>
           </div>
+
           <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 pt-2 border-t border-white/[0.07]">
-            <span>⏱ {healthLoaded ? formatUptime(health?.uptime_seconds) : '—'}</span>
-            <span className="text-sky-200 font-semibold">{healthLoaded ? `${Number(health?.media_count || 0)} items` : '—'}</span>
+            <span className="inline-flex items-center gap-1">
+              <Clock className="w-3 h-3 text-zinc-500" />
+              {healthLoaded ? formatUptime(health?.uptime_seconds) : '—'}
+            </span>
+            <span className="text-white font-semibold">
+              {healthLoaded ? `${Number(health?.media_count || 0)} titles` : '—'}
+            </span>
           </div>
         </section>
 
-        <section className="dc-bento-card dc-kpi-card rounded-2xl p-4 space-y-3">
+        {/* 02 · CPU Usage with Recharts Radial Ring */}
+        <section className="dc-docs-card rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-400/30 flex items-center justify-center">
-                <Cpu className="w-3.5 h-3.5 text-violet-400" />
-              </span>
-              CPU Usage
+              <Cpu className="w-3.5 h-3.5 text-violet-400" />
+              <span>CPU Load</span>
             </span>
-            {cpuPct >= 75 && <span className="dc-flame text-xs" title="High CPU load">🔥</span>}
+            <span className="text-[10px] text-zinc-500">02</span>
           </div>
-          <p className="font-display text-2xl font-bold font-mono text-white">
-            {healthLoaded ? `${cpuPct.toFixed(1)}%` : '—'}
-          </p>
-          <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
-            <div
-              className={`h-full rounded-full bg-gradient-to-r ${cpuGrad} dc-progress-flow transition-all duration-500`}
-              style={{ width: `${Math.min(100, Math.max(2, cpuPct))}%` }}
-            />
+
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="dc-docs-heading text-2xl font-bold font-mono text-white">
+                {healthLoaded ? `${cpuPct.toFixed(1)}%` : '—'}
+              </p>
+              <p className="text-[11px] font-mono text-zinc-400 mt-0.5">
+                Threads:{' '}
+                <span className="text-zinc-200">
+                  {health?.system?.budget?.cpu_threads ?? health?.system?.budget?.processing_cpu_threads ?? '--'}
+                </span>
+              </p>
+            </div>
+            <RadialRing value={cpuPct} color={cpuColor} />
           </div>
-          <p className="text-[11px] font-mono text-zinc-400 truncate">
-            ⚡ Threads: <span className="text-zinc-200">{health?.system?.budget?.cpu_threads ?? health?.system?.budget?.processing_cpu_threads ?? '--'}</span>
-          </p>
         </section>
 
-        <section className="dc-bento-card dc-kpi-card rounded-2xl p-4 space-y-3">
+        {/* 03 · Memory with Recharts Radial Ring */}
+        <section className="dc-docs-card rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-6 h-6 rounded-lg bg-cyan-500/15 border border-cyan-400/30 flex items-center justify-center">
-                <MemoryStick className="w-3.5 h-3.5 text-cyan-400" />
-              </span>
-              Memory
+              <MemoryStick className="w-3.5 h-3.5 text-sky-400" />
+              <span>Memory</span>
             </span>
-            <span className="text-[10px] text-cyan-300 font-bold">{healthLoaded ? `${ramPct.toFixed(0)}%` : ''}</span>
+            <span className="text-[10px] text-zinc-500">03</span>
           </div>
-          <p className="font-display text-2xl font-bold font-mono text-white">
-            {healthLoaded ? `${health?.system?.ram_used_gb || 0} / ${health?.system?.ram_total_gb || 0} GB` : '—'}
-          </p>
-          <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
-            <div
-              className={`h-full rounded-full bg-gradient-to-r ${ramGrad} dc-progress-flow transition-all duration-500`}
-              style={{ width: `${Math.min(100, Math.max(2, ramPct))}%` }}
-            />
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="dc-docs-heading text-xl font-bold font-mono text-white truncate">
+                {healthLoaded
+                  ? `${health?.system?.ram_used_gb || 0} / ${health?.system?.ram_total_gb || 0} GB`
+                  : '—'}
+              </p>
+              <p className="text-[11px] font-mono text-zinc-400 mt-0.5">
+                Limit:{' '}
+                <span className="text-zinc-200">
+                  {health?.system?.budget?.ram_limit_gb ?? health?.system?.budget?.processing_ram_limit_gb ?? '--'} GB
+                </span>
+              </p>
+            </div>
+            <RadialRing value={ramPct} color={ramColor} />
           </div>
-          <p className="text-[11px] font-mono text-zinc-400 truncate">
-            Budget: <span className="text-zinc-200">{health?.system?.budget?.ram_limit_gb ?? health?.system?.budget?.processing_ram_limit_gb ?? '--'} GB</span>
-          </p>
         </section>
 
-        <section className="dc-bento-card dc-kpi-card rounded-2xl p-4 space-y-3">
+        {/* 04 · Storage Free with Recharts Radial Ring */}
+        <section className="dc-docs-card rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between text-[10.5px] font-mono uppercase tracking-wider text-zinc-400">
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-400/30 flex items-center justify-center">
-                <HardDrive className="w-3.5 h-3.5 text-amber-400" />
-              </span>
-              Storage Free
+              <HardDrive className="w-3.5 h-3.5 text-[#2dd4bf]" />
+              <span>Disk Free</span>
             </span>
-            <span className="text-[10px] text-amber-300 font-bold">{healthLoaded ? `${diskUsedPct.toFixed(0)}% used` : ''}</span>
+            <span className="text-[10px] text-zinc-500">04</span>
           </div>
-          <p className="font-display text-2xl font-bold font-mono text-white">
-            {healthLoaded ? `${formatBytes(diskFree)}` : '—'}
-          </p>
-          <div className="h-2 rounded-full bg-white/[0.08] overflow-hidden">
-            <div
-              className={`h-full rounded-full bg-gradient-to-r ${diskGrad} dc-progress-flow transition-all duration-500`}
-              style={{ width: `${Math.min(100, Math.max(2, diskUsedPct))}%` }}
-            />
+
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="dc-docs-heading text-2xl font-bold font-mono text-white truncate">
+                {healthLoaded ? formatBytes(diskFree) : '—'}
+              </p>
+              <p className="text-[11px] font-mono text-zinc-400 truncate mt-0.5">
+                {health?.storage_path || '/data'}
+              </p>
+            </div>
+            <RadialRing value={diskUsedPct} color={diskColor} />
           </div>
-          <p className="text-[11px] font-mono text-zinc-400 truncate">💾 {health?.storage_path || '--'}</p>
         </section>
       </div>
 
-      {/* Live Go-Streamer & Colab AI Compute Overview Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        <section className="dc-bento-card dc-kpi-card rounded-2xl p-4 flex flex-col justify-between gap-3">
+      {/* Go-Streamer Data Plane & Colab AI Compute Row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <section className="dc-docs-card rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-[10.5px] font-mono uppercase tracking-wider text-zinc-300 font-bold">
-              <span className="w-6 h-6 rounded-lg bg-emerald-500/15 border border-emerald-400/35 flex items-center justify-center">
+            <span className="inline-flex items-center gap-2 text-xs font-bold text-white">
+              <span className="w-7 h-7 rounded-lg bg-emerald-500/12 border border-emerald-400/30 flex items-center justify-center">
                 <Radio className="w-3.5 h-3.5 text-emerald-400" />
               </span>
-              <span>⚡ Go Streamer Engine</span>
+              <span>Go-Streamer Data Plane</span>
             </span>
             <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold border ${
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-semibold border ${
                 !healthLoaded
-                  ? 'bg-white/5 border-white/10 text-zinc-400'
+                  ? 'dc-docs-panel text-zinc-400'
                   : streamerOnline
-                  ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-300'
-                  : 'bg-amber-500/15 border-amber-400/35 text-amber-200'
+                  ? 'bg-emerald-500/12 border-emerald-400/30 text-emerald-400'
+                  : 'bg-amber-500/12 border-amber-400/30 text-amber-400'
               }`}
             >
-              {Number(streamer?.active_streams || 0) > 0 && <span className="dc-flame">🔥</span>}
+              <span className={`w-1.5 h-1.5 rounded-full ${streamerOnline ? 'bg-emerald-400' : 'bg-amber-400'}`} />
               <span>{!healthLoaded ? 'Checking' : streamer?.engine || 'go-streamer'}</span>
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-2 text-xs">
-            <div className="p-2.5 rounded-xl bg-[#0d0f12] border border-white/[0.07]">
-              <p className="text-[10px] font-mono text-zinc-500">Active Streams</p>
-              <p className="font-display text-lg font-bold text-white mt-0.5">
+
+          <div className="grid grid-cols-3 gap-2.5 text-xs">
+            <div className="p-3 rounded-xl dc-docs-panel">
+              <p className="text-[10px] font-mono uppercase text-zinc-500">Active Streams</p>
+              <p className="dc-docs-heading text-lg font-bold text-white mt-0.5">
                 {healthLoaded ? Number(streamer?.active_streams || 0) : '—'}
               </p>
             </div>
-            <div className="p-2.5 rounded-xl bg-[#0d0f12] border border-white/[0.07]">
-              <p className="text-[10px] font-mono text-zinc-500">Direct Serves</p>
-              <p className="font-display text-lg font-bold text-sky-300 mt-0.5">
+            <div className="p-3 rounded-xl dc-docs-panel">
+              <p className="text-[10px] font-mono uppercase text-zinc-500">Direct Serves</p>
+              <p className="dc-docs-heading text-lg font-bold text-sky-400 mt-0.5">
                 {healthLoaded ? Number(streamer?.direct_serves || 0) : '—'}
               </p>
             </div>
-            <div className="p-2.5 rounded-xl bg-[#0d0f12] border border-white/[0.07]">
-              <p className="text-[10px] font-mono text-zinc-500">Data Served</p>
-              <p className="font-display text-lg font-bold text-emerald-300 mt-0.5 truncate">
+            <div className="p-3 rounded-xl dc-docs-panel">
+              <p className="text-[10px] font-mono uppercase text-zinc-500">Data Served</p>
+              <p className="dc-docs-heading text-lg font-bold text-[#2dd4bf] mt-0.5 truncate">
                 {healthLoaded ? formatBytes(Number(streamer?.bytes_served || 0)) : '—'}
               </p>
             </div>
           </div>
         </section>
 
-        <section className="dc-bento-card dc-kpi-card rounded-2xl p-4 flex flex-col justify-between gap-3">
+        <section className="dc-docs-card rounded-2xl p-4 flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-[10.5px] font-mono uppercase tracking-wider text-zinc-300 font-bold">
-              <span className="w-6 h-6 rounded-lg bg-violet-500/15 border border-violet-400/35 flex items-center justify-center">
+            <span className="inline-flex items-center gap-2 text-xs font-bold text-white">
+              <span className="w-7 h-7 rounded-lg bg-violet-500/12 border border-violet-400/30 flex items-center justify-center">
                 <Sparkles className="w-3.5 h-3.5 text-violet-400" />
               </span>
-              <span>🔥 Colab AI Compute</span>
+              <span>Colab AI Compute</span>
             </span>
             {onOpenAiSection && (
               <button
                 type="button"
                 onClick={onOpenAiSection}
-                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-violet-500/15 hover:bg-violet-500/25 border border-violet-400/35 text-[10px] font-mono font-bold text-violet-200 transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg dc-docs-panel hover:border-[#f06a6a]/45 text-[11px] font-mono font-semibold text-zinc-200 transition"
               >
                 <span>Manage AI</span>
-                <ArrowRight className="w-3 h-3" />
+                <ArrowRight className="w-3 h-3 text-[#f06a6a]" />
               </button>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3">
+
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl dc-docs-panel">
             <div className="min-w-0">
-              <p className="font-display text-2xl font-bold font-mono text-violet-200">
+              <p className="dc-docs-heading text-2xl font-bold font-mono text-white">
                 {!healthLoaded
                   ? '—'
                   : colab?.compute_units !== null && colab?.compute_units !== undefined
@@ -229,24 +259,23 @@ export const AdminKpiCards: React.FC<AdminKpiCardsProps> = ({
                   : 'Not Linked'}
               </p>
               <p className="text-[11px] font-mono text-zinc-400 truncate mt-0.5">
-                {colab?.active_email || (colabConnected ? 'Active account' : 'Link Google Colab in AI Compute')}
+                {colab?.active_email || (colabConnected ? 'Active Google profile' : 'Link Google Colab in AI Compute')}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
               {colab?.gpu_preference && (
-                <span className="px-2 py-1 rounded-lg bg-[#0d0f12] border border-white/10 text-zinc-200">
-                  ⚡ GPU: {colab.gpu_preference}
+                <span className="px-2 py-1 rounded-lg bg-violet-500/14 border border-violet-400/30 text-violet-300 font-semibold">
+                  GPU: {colab.gpu_preference}
                 </span>
               )}
               {(colab?.active_jobs || 0) > 0 && (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-orange-500/25 to-violet-500/25 border border-orange-400/45 text-orange-100 font-bold">
-                  <span className="dc-flame">🔥</span>
-                  <span>{colab?.active_jobs} running</span>
+                <span className="px-2.5 py-1 rounded-lg bg-[#f06a6a]/15 border border-[#f06a6a]/35 text-[#f06a6a] font-bold">
+                  {colab?.active_jobs} running
                 </span>
               )}
               {(colab?.interrupted_jobs || 0) > 0 && (
-                <span className="px-2 py-1 rounded-lg bg-amber-500/20 border border-amber-400/40 text-amber-200 font-bold">
-                  ⚠️ {colab?.interrupted_jobs} interrupted
+                <span className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/35 text-amber-300 font-bold">
+                  {colab?.interrupted_jobs} interrupted
                 </span>
               )}
             </div>

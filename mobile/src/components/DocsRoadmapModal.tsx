@@ -14,24 +14,29 @@ import {
 import * as Haptics from 'expo-haptics';
 import {
   ArrowLeft,
-  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
   Clock,
+  Cloud,
   Code2,
+  Cpu,
+  Database,
+  Globe,
   Layers,
   Map as MapIcon,
   MessageSquare,
   Search,
   Send,
+  Server,
   Share2,
   Shield,
   Sparkles,
   ThumbsUp,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react-native';
 import { LumioModal } from './ui/LumioModal';
 import { UserAvatar } from './ui/UserAvatar';
@@ -39,6 +44,7 @@ import { useAndroidSafeInsets } from '../utils/safeArea';
 import { FONTS, TABULAR_NUMS } from '../theme/typography';
 import { api } from '../services/api';
 import {
+  buildMobileCodeSnippet,
   MOBILE_API_DOCS,
   MOBILE_ARCHITECTURE_TIERS,
   MOBILE_ROADMAP_SEED,
@@ -50,6 +56,8 @@ import {
   MobileRoadmapStatus,
   REDACTED_API_HOST,
 } from '../data/mobileDocsRoadmap';
+
+const ARCH_ICONS = [Globe, Zap, Server, Cpu, Database, Cloud];
 
 interface DocsRoadmapModalProps {
   visible: boolean;
@@ -147,9 +155,11 @@ export const DocsRoadmapModal: React.FC<DocsRoadmapModalProps> = ({
   const [postingComment, setPostingComment] = useState(false);
 
   // Docs & API state
+  const [selectedArchIdx, setSelectedArchIdx] = useState(0);
   const [apiSearch, setApiSearch] = useState('');
   const [apiMethod, setApiMethod] = useState<ApiMethodFilter>('ALL');
   const [expandedApiKey, setExpandedApiKey] = useState<string | null>('POST:/api/auth/token');
+  const [codeLang, setCodeLang] = useState<'curl' | 'ts' | 'py'>('curl');
 
   const fetchRoadmap = useCallback(async () => {
     setLoading(true);
@@ -741,33 +751,69 @@ export const DocsRoadmapModal: React.FC<DocsRoadmapModalProps> = ({
             contentContainerStyle={styles.listContent}
             showsVerticalScrollIndicator={false}
           >
-            {/* Architecture Stack Visual Cards */}
-            <View style={styles.docsIntroBanner}>
+            {/* Interactive Architecture (Numbered 01–06 Tactile Selector + Live Inspector) */}
+            <View style={styles.archHeaderRow}>
               <View style={styles.sectionHdrRow}>
-                <BookOpen size={15} color="#2dd4bf" />
-                <Text style={styles.docsBannerTitle}>System Architecture</Text>
+                <Layers size={15} color="#2dd4bf" />
+                <Text style={styles.docsBannerTitle}>Interactive Architecture</Text>
               </View>
-              <Text style={styles.docsBannerSub}>
-                All public docs use redacted placeholders ({REDACTED_API_HOST}). No secrets or live IPs are exposed.
-              </Text>
+              <Text style={styles.archHint}>Tap any tier to inspect</Text>
             </View>
 
-            <View style={{ gap: 8 }}>
-              {MOBILE_ARCHITECTURE_TIERS.map((node, i) => (
-                <View key={node.name} style={styles.archCard}>
-                  <View style={[styles.archStepBadge, { borderColor: node.accent }]}>
-                    <Text style={[styles.archStepText, { color: node.accent }]}>{i + 1}</Text>
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={styles.archTopRow}>
-                      <Text style={styles.archName}>{node.name}</Text>
-                      <Text style={[styles.archTier, { color: node.accent }]}>{node.tier}</Text>
+            <View style={styles.archContainer}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.archCardsRow}
+              >
+                {MOBILE_ARCHITECTURE_TIERS.map((node, idx) => {
+                  const Icon = ARCH_ICONS[idx] || Layers;
+                  const active = selectedArchIdx === idx;
+                  return (
+                    <TouchableOpacity
+                      key={node.code}
+                      activeOpacity={0.85}
+                      onPress={() => {
+                        Haptics.selectionAsync().catch(() => {});
+                        setSelectedArchIdx(idx);
+                      }}
+                      style={[styles.archTile, active && styles.archTileActive]}
+                    >
+                      <View style={styles.archTileTop}>
+                        <Icon size={15} color={active ? '#f06a6a' : '#2dd4bf'} />
+                        <Text style={styles.archTileCode}>{node.code}</Text>
+                      </View>
+                      <Text numberOfLines={1} style={styles.archTileTier}>
+                        {node.tier}
+                      </Text>
+                      <Text numberOfLines={2} style={styles.archTileName}>
+                        {node.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {(() => {
+                const cur = MOBILE_ARCHITECTURE_TIERS[selectedArchIdx] || MOBILE_ARCHITECTURE_TIERS[0];
+                return (
+                  <View style={styles.archInspector}>
+                    <View style={styles.archInspectorTop}>
+                      <View style={styles.archInspectorBadge}>
+                        <Text style={styles.archInspectorBadgeText}>{cur.tier}</Text>
+                      </View>
+                      <Text style={styles.archInspectorTitle}>{cur.name}</Text>
                     </View>
-                    <Text style={styles.archSummary}>{node.summary}</Text>
+                    <Text style={styles.archInspectorRole}>{cur.role}</Text>
+                    <Text style={styles.archSummary}>{cur.summary}</Text>
                   </View>
-                </View>
-              ))}
+                );
+              })()}
             </View>
+
+            <Text style={styles.docsBannerSub}>
+              Redacted host placeholder: {REDACTED_API_HOST} — zero secrets or live IPs exposed.
+            </Text>
 
             {/* Redacted API Reference */}
             <View style={[styles.sectionHdrRow, { marginTop: 14 }]}>
@@ -850,17 +896,45 @@ export const DocsRoadmapModal: React.FC<DocsRoadmapModalProps> = ({
 
                         <View style={styles.codeCard}>
                           <View style={styles.codeHeader}>
-                            <Text style={styles.codeLang}>cURL · Redacted</Text>
+                            <View style={styles.codeLangTabs}>
+                              {(
+                                [
+                                  { id: 'curl', label: 'cURL' },
+                                  { id: 'ts', label: 'TS' },
+                                  { id: 'py', label: 'Python' },
+                                ] as const
+                              ).map((lg) => (
+                                <TouchableOpacity
+                                  key={lg.id}
+                                  onPress={() => setCodeLang(lg.id)}
+                                  style={[
+                                    styles.codeLangPill,
+                                    codeLang === lg.id && styles.codeLangPillActive,
+                                  ]}
+                                >
+                                  <Text
+                                    style={[
+                                      styles.codeLangPillText,
+                                      codeLang === lg.id && styles.codeLangPillTextActive,
+                                    ]}
+                                  >
+                                    {lg.label}
+                                  </Text>
+                                </TouchableOpacity>
+                              ))}
+                            </View>
                             <TouchableOpacity
-                              onPress={() => handleShareSnippet(ep.path, ep.curl)}
+                              onPress={() =>
+                                handleShareSnippet(ep.path, buildMobileCodeSnippet(ep, codeLang))
+                              }
                               style={styles.shareBtn}
                             >
                               <Share2 size={12} color="#2dd4bf" />
-                              <Text style={styles.shareBtnText}>Share / Copy</Text>
+                              <Text style={styles.shareBtnText}>Share</Text>
                             </TouchableOpacity>
                           </View>
                           <Text selectable style={styles.codeText}>
-                            {ep.curl}
+                            {buildMobileCodeSnippet(ep, codeLang)}
                           </Text>
                         </View>
                       </View>
@@ -1346,52 +1420,128 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.regular,
     lineHeight: 17,
   },
-  archCard: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 11,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: '#171921',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
-  },
-  archStepBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 2,
-  },
-  archStepText: {
-    fontSize: 12,
-    fontFamily: FONTS.extrabold,
-  },
-  archTopRow: {
+  archHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  archName: {
-    color: '#f8fafc',
-    fontSize: 13.5,
+  archHint: {
+    color: '#71717a',
+    fontSize: 11,
+    fontFamily: FONTS.medium,
+  },
+  archContainer: {
+    borderRadius: 18,
+    padding: 12,
+    backgroundColor: '#13161f',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 11,
+  },
+  archCardsRow: {
+    gap: 8,
+  },
+  archTile: {
+    width: 132,
+    padding: 11,
+    borderRadius: 13,
+    backgroundColor: '#181c26',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 4,
+  },
+  archTileActive: {
+    borderColor: '#f06a6a',
+    backgroundColor: 'rgba(240,106,106,0.1)',
+  },
+  archTileTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 4,
+  },
+  archTileCode: {
+    color: '#71717a',
+    fontSize: 10,
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+  },
+  archTileTier: {
+    color: '#94a3b8',
+    fontSize: 9.5,
+    fontFamily: FONTS.bold,
+    letterSpacing: 0.6,
+  },
+  archTileName: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontFamily: FONTS.bold,
+    lineHeight: 16,
+  },
+  archInspector: {
+    borderRadius: 13,
+    padding: 12,
+    backgroundColor: '#181c26',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    gap: 5,
+  },
+  archInspectorTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  archInspectorBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 6,
+    backgroundColor: 'rgba(240,106,106,0.16)',
+  },
+  archInspectorBadgeText: {
+    color: '#f06a6a',
+    fontSize: 9.5,
+    fontFamily: FONTS.extrabold,
+    letterSpacing: 0.5,
+  },
+  archInspectorTitle: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontFamily: FONTS.extrabold,
+  },
+  archInspectorRole: {
+    color: '#2dd4bf',
+    fontSize: 11,
+    fontFamily: FONTS.semibold,
+  },
+  codeLangTabs: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  codeLangPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255,255,255,0.05)',
+  },
+  codeLangPillActive: {
+    backgroundColor: '#f06a6a',
+  },
+  codeLangPillText: {
+    color: '#94a3b8',
+    fontSize: 10,
     fontFamily: FONTS.bold,
   },
-  archTier: {
-    fontSize: 10.5,
-    fontFamily: FONTS.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
+  codeLangPillTextActive: {
+    color: '#ffffff',
   },
   archSummary: {
-    color: '#94a3b8',
+    color: '#cbd5e1',
     fontSize: 12,
     fontFamily: FONTS.regular,
     lineHeight: 17,
-    marginTop: 3,
+    marginTop: 2,
   },
   apiCard: {
     borderRadius: 14,

@@ -413,7 +413,10 @@ test('Regression: Native Mobile Roadmap & API Docs modal is wired cleanly and ze
   assert.doesNotMatch(webDocs, /asana/i, 'DocsPage.tsx must contain zero Asana references');
   assert.doesNotMatch(webCss, /asana/i, 'index.css must contain zero Asana references');
   assert.match(webRoadmap, /lg:sticky/, 'RoadmapView must pin its left sidebar on desktop');
-  assert.match(webDocs, /lg:sticky/, 'DocsPage must pin its left sidebar on desktop');
+  assert.match(webDocs, /sticky top-14/, 'DocsPage must pin its left sidebar on desktop');
+  const webApiWorkbench = fs.readFileSync(path.join(repoRoot, 'frontend', 'src', 'components', 'docs', 'ApiWorkbench.tsx'), 'utf8');
+  assert.match(webApiWorkbench, /lg:sticky/, 'ApiWorkbench must pin its left API Domains sidebar on desktop');
+  assert.doesNotMatch(webApiWorkbench, /asana/i, 'ApiWorkbench.tsx must contain zero Asana references');
   const spaHtml = fs.readFileSync(path.join(repoRoot, 'frontend', 'spa.html'), 'utf8');
   assert.doesNotMatch(spaHtml, /<body[^>]*overflow-x-hidden/, 'spa.html body must use overflow-x-clip so position:sticky sidebars stay pinned');
   assert.doesNotMatch(webCss, /html\s*\{[^}]*overflow-x:\s*hidden/, 'index.css html must use overflow-x: clip so position:sticky sidebars stay pinned');

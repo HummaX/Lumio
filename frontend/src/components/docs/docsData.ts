@@ -759,14 +759,27 @@ export function buildRedactedResponsePreview(ep: ApiEndpointDoc): string {
   return JSON.stringify({ status: 'ok', data: '<REDACTED_RESPONSE_PAYLOAD>' }, null, 2);
 }
 
-export function buildRedactedCurl(ep: ApiEndpointDoc): string {
+export function extractPathParams(path: string): string[] {
+  const matches = path.match(/\{([^}]+)\}/g) || [];
+  return Array.from(new Set(matches.map((m) => m.slice(1, -1))));
+}
+
+function resolveEndpointUrl(ep: ApiEndpointDoc, paramValues?: Record<string, string>): string {
+  const resolvedPath = ep.path.replace(/\{([^}]+)\}/g, (_, key: string) => {
+    const val = paramValues?.[key]?.trim();
+    return val ? encodeURIComponent(val) : `<${key}>`;
+  });
   const querySuffix =
     ep.access === 'Signed URL'
       ? '?u=<USERNAME>&exp=<EXP_UNIX>&sig=<HMAC_SIG>'
       : ep.query && ep.query.length > 0 && ep.method === 'GET'
       ? `?${ep.query.slice(0, 2).map((q) => `${q}=<VALUE>`).join('&')}`
       : '';
-  const url = `${REDACTED_BASE_URL}${ep.path.replace(/\{([^}]+)\}/g, '<$1>')}${querySuffix}`;
+  return `${REDACTED_BASE_URL}${resolvedPath}${querySuffix}`;
+}
+
+export function buildRedactedCurl(ep: ApiEndpointDoc, paramValues?: Record<string, string>): string {
+  const url = resolveEndpointUrl(ep, paramValues);
   const lines = [`curl -X ${ep.method} "${url}"`];
   if (ep.access === 'Internal') {
     lines.push('  -H "X-Internal-Auth: <INTERNAL_HMAC_SECRET>"');
@@ -778,4 +791,47 @@ export function buildRedactedCurl(ep: ApiEndpointDoc): string {
     lines.push(`  -d '${ep.exampleBody || '{...}'}'`);
   }
   return lines.join(' \\\n');
+}
+
+export function buildRedactedTypeScript(ep: ApiEndpointDoc, paramValues?: Record<string, string>): string {
+  const url = resolveEndpointUrl(ep, paramValues);
+  const headers: string[] = [];
+  if (ep.access === 'Internal') {
+    headers.push(`    'X-Internal-Auth': '<INTERNAL_HMAC_SECRET>',`);
+  } else if (ep.access !== 'Public' && ep.access !== 'Signed URL') {
+    headers.push(`    Authorization: 'Bearer <ACCESS_TOKEN>',`);
+  }
+  const hasJsonBody =
+    ep.method !== 'GET' && ep.method !== 'DELETE' && Boolean(ep.body) && !ep.body?.startsWith('multipart/');
+  if (hasJsonBody) {
+    headers.push(`    'Content-Type': 'application/json',`);
+  }
+  const opts: string[] = [`  method: '${ep.method}',`];
+  if (headers.length > 0) {
+    opts.push(`  headers: {\n${headers.join('\n')}\n  },`);
+  }
+  if (hasJsonBody) {
+    opts.push(`  body: JSON.stringify(${ep.exampleBody || '{}'}),`);
+  }
+  return `const res = await fetch('${url}', {\n${opts.join('\n')}\n});\n\nif (!res.ok) throw new Error(\`HTTP \${res.status}\`);\nconst data = await res.json();`;
+}
+
+export function buildRedactedPython(ep: ApiEndpointDoc, paramValues?: Record<string, string>): string {
+  const url = resolveEndpointUrl(ep, paramValues);
+  const headers: string[] = [];
+  if (ep.access === 'Internal') {
+    headers.push(`    "X-Internal-Auth": "<INTERNAL_HMAC_SECRET>",`);
+  } else if (ep.access !== 'Public' && ep.access !== 'Signed URL') {
+    headers.push(`    "Authorization": "Bearer <ACCESS_TOKEN>",`);
+  }
+  const hasJsonBody =
+    ep.method !== 'GET' && ep.method !== 'DELETE' && Boolean(ep.body) && !ep.body?.startsWith('multipart/');
+  const args: string[] = [`    "${url}",`];
+  if (headers.length > 0) {
+    args.push(`    headers={\n${headers.join('\n')}\n    },`);
+  }
+  if (hasJsonBody) {
+    args.push(`    json=${ep.exampleBody || '{}'},`);
+  }
+  return `import httpx\n\nwith httpx.Client(http2=True, timeout=30.0) as client:\n    resp = client.${ep.method.toLowerCase()}(\n${args.join('\n')}\n    )\n    resp.raise_for_status()\n    data = resp.json()`;
 }

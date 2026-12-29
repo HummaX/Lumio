@@ -388,36 +388,63 @@ export const MOBILE_ROADMAP_SEED: MobileRoadmapItem[] = [
 
 export const MOBILE_ARCHITECTURE_TIERS = [
   {
-    tier: 'Edge Proxy',
-    name: 'Caddy HTTP/3',
-    summary: 'Auto-TLS termination, zero-downtime routing, and direct streaming handoff to Go-Streamer.',
-    accent: '#2dd4bf',
+    code: '01',
+    tier: 'EDGE',
+    name: 'Caddy 2 Proxy',
+    role: 'HTTP/2, HTTP/3, Auto-HTTPS & Gzip',
+    summary: 'Single entry point on :80/:443. Blocks /internal/* & /api/metrics with 404, adds X-Robots-Tag: noindex, and fails over streams automatically.',
   },
   {
-    tier: 'Media Plane',
-    name: 'Go-Streamer (Go 1.24)',
-    summary: 'Zero-GC sync.Pool 256 KB Range streaming for local SSD files and Google Drive HTTP/2 passthrough.',
-    accent: '#38bdf8',
+    code: '02',
+    tier: 'DATA PLANE',
+    name: 'go-streamer Sidecar',
+    role: '32 MB Burst & HTTP/2 Drive Streaming',
+    summary: 'Zero-GC sync.Pool 256 KB buffers, If-None-Match 304 support, RAM HLS delivery, and instant cloud failover after disk eviction.',
   },
   {
-    tier: 'Control Plane',
+    code: '03',
+    tier: 'CONTROL PLANE',
     name: 'FastAPI Backend',
-    summary: 'Auth, Vault isolation, quota accounting, Google Drive Studio, Roadmap API, and Subtitle orchestration.',
-    accent: '#f06a6a',
+    role: 'REST API, Auth, SSE & Orchestration',
+    summary: 'Argon2id/JWT auth, CSRF protection, HMAC signed URLs, live SSE progress events, FFmpeg HLS manager, and projected MongoDB queries.',
   },
   {
-    tier: 'Background Jobs',
-    name: 'Redis + RQ Worker',
-    summary: 'Non-blocking WhisperX/Colab subtitles, Drive-to-Drive transfers, HLS transcodes, and torrent watchers.',
-    accent: '#a78bfa',
+    code: '04',
+    tier: 'WORKERS',
+    name: 'Redis Queue Worker',
+    role: 'Atomic BLMOVE Background Jobs',
+    summary: 'Runs downloads, Drive uploads, FFmpeg probing, and crash-safe job recovery with 384 MB Redis AOF + Pub/Sub.',
   },
   {
-    tier: 'Persistence',
-    name: 'MongoDB Atlas',
-    summary: 'Projected catalog metadata, rotating sessions, Vault backups, Drive OAuth tokens, and live Roadmap data.',
-    accent: '#34d399',
+    code: '05',
+    tier: 'PERSISTENCE',
+    name: 'MongoDB / Atlas + SSD',
+    role: 'Portable State & tmpfs HLS Segments',
+    summary: 'Atlas auto-syncs JWT key, HTTPS domain, encrypted WireGuard config, users, Drive accounts, Colab profiles, subtitles, and Vault restore.',
+  },
+  {
+    code: '06',
+    tier: 'VPN & CLOUD AI',
+    name: 'Gluetun + Colab GPU',
+    role: 'VPN Killswitch & Whisper Large V3',
+    summary: 'qBittorrent runs strictly inside Gluetun WireGuard. AI subtitles extract lossless 16 kHz FLAC and run on ephemeral Colab GPUs (T4/L4/A100).',
   },
 ];
+
+export function buildMobileCodeSnippet(
+  ep: MobileApiDocItem,
+  lang: 'curl' | 'ts' | 'py'
+): string {
+  if (lang === 'curl') return ep.curl;
+  const url = `${REDACTED_API_HOST}${ep.path.replace(/\{([^}]+)\}/g, '<$1>')}`;
+  const needsAuth = ep.access !== 'Public';
+  if (lang === 'ts') {
+    const hdr = needsAuth ? `  headers: { Authorization: 'Bearer <ACCESS_TOKEN>' },\n` : '';
+    return `const res = await fetch('${url}', {\n  method: '${ep.method}',\n${hdr}});\nconst data = await res.json();`;
+  }
+  const pyHdr = needsAuth ? `    headers={"Authorization": "Bearer <ACCESS_TOKEN>"},\n` : '';
+  return `import httpx\n\nr = httpx.${ep.method.toLowerCase()}(\n    "${url}",\n${pyHdr})\ndata = r.json()`;
+}
 
 export const MOBILE_API_DOCS: MobileApiDocItem[] = [
   {

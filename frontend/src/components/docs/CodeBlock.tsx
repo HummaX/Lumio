@@ -4,11 +4,12 @@ import { Check, Copy, Terminal } from 'lucide-react';
 
 interface CodeBlockProps {
   code: string;
-  language?: 'bash' | 'json' | 'typescript' | 'yaml';
+  language?: 'bash' | 'json' | 'typescript' | 'python' | 'yaml';
   label?: string;
   maxHeightClass?: string;
   showLineNumbers?: boolean;
   headerLeft?: React.ReactNode;
+  onCopied?: () => void;
 }
 
 const LUMIO_CODE_THEME = {
@@ -27,12 +28,14 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
   maxHeightClass = 'max-h-[340px]',
   showLineNumbers = false,
   headerLeft,
+  onCopied,
 }) => {
   const [copied, setCopied] = useState(false);
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(code).catch(() => {});
     setCopied(true);
+    onCopied?.();
     window.setTimeout(() => setCopied(false), 1600);
   };
 

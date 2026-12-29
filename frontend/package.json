@@ -12,14 +12,19 @@
     "test:e2e": "npx playwright test"
   },
   "dependencies": {
+    "@radix-ui/react-tabs": "^1.2.8",
+    "@radix-ui/react-tooltip": "^1.5.3",
     "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-table": "^8.21.3",
     "cmdk": "^1.1.1",
     "framer-motion": "^15.0.3",
     "hls.js": "^1.5.17",
     "lucide-react": "^0.359.0",
     "prism-react-renderer": "^2.4.1",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "recharts": "^3.11.3",
+    "sonner": "^2.0.8"
   },
   "devDependencies": {
     "@types/node": "^20.11.28",

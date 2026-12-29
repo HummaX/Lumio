@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts';
 import { CloudOff, Database, FolderSearch, Loader2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { StorageBreakdown } from '../../types';
@@ -24,6 +25,8 @@ interface AdminStorageCardProps {
   onRequestConfirm: (opts: { title: string; message: string; confirmLabel?: string }) => Promise<boolean>;
 }
 
+const SLICE_COLORS = ['#f06a6a', '#2dd4bf', '#fbbf24'];
+
 export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
   storage,
   onRefreshStorage,
@@ -39,7 +42,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
       const res = await api.getStoragePolicy();
       setPolicy(res);
     } catch {
-      // keep silent if endpoint unavailable during hot-reload
+      // silent during hot reload
     }
   }, []);
 
@@ -56,22 +59,37 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
       setBusyAction(null);
     }
   };
-  const storageTotal = Number(storage?.total_bytes || 0) || 1;
-  const videosPct = Math.min(100, (Number(storage?.videos_bytes || 0) / storageTotal) * 100);
-  const metaPct = Math.min(100, (Number(storage?.metadata_bytes || 0) / storageTotal) * 100);
-  const dbPct = Math.min(100, (Number(storage?.db_bytes || 0) / storageTotal) * 100);
+
+  const chartData = useMemo(() => {
+    const videos = Number(storage?.videos_bytes || 0);
+    const meta = Number(storage?.metadata_bytes || 0);
+    const db = Number(storage?.db_bytes || 0);
+    if (videos + meta + db <= 0) {
+      return [{ name: 'Empty', value: 1, bytes: 0, color: 'rgba(255,255,255,0.1)' }];
+    }
+    return [
+      { name: 'Media Files', value: Math.max(videos, 1), bytes: videos, color: SLICE_COLORS[0] },
+      { name: 'Artwork & Subs', value: Math.max(meta, 1), bytes: meta, color: SLICE_COLORS[1] },
+      { name: 'Database', value: Math.max(db, 1), bytes: db, color: SLICE_COLORS[2] },
+    ];
+  }, [storage?.videos_bytes, storage?.metadata_bytes, storage?.db_bytes]);
+
+  const totalIndexedBytes =
+    Number(storage?.videos_bytes || 0) +
+    Number(storage?.metadata_bytes || 0) +
+    Number(storage?.db_bytes || 0);
 
   return (
-    <section className="dc-bento-card dc-kpi-card rounded-2xl p-5 space-y-4 flex flex-col justify-between">
+    <section className="dc-docs-card rounded-2xl p-5 space-y-4 flex flex-col justify-between">
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/[0.08]">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500/20 to-violet-500/20 border border-amber-400/35 flex items-center justify-center shrink-0">
-              <Database className="w-4 h-4 text-amber-300" />
+            <div className="w-8 h-8 rounded-lg bg-[#2dd4bf]/12 border border-[#2dd4bf]/30 flex items-center justify-center shrink-0">
+              <Database className="w-4 h-4 text-[#2dd4bf]" />
             </div>
             <div>
-              <h2 className="font-display text-sm font-bold text-white">💾 Storage &amp; Maintenance</h2>
-              <p className="text-[11px] text-zinc-400">
+              <h2 className="dc-docs-heading text-sm font-bold text-white">Storage &amp; Maintenance</h2>
+              <p className="text-[11px] font-mono text-zinc-400">
                 {Number(storage?.video_count || 0)} indexed media files
               </p>
             </div>
@@ -79,38 +97,81 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
           <button
             type="button"
             onClick={onRefreshStorage}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] text-[11px] font-mono text-zinc-200 border border-white/10 transition"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg dc-docs-panel text-[11px] font-mono text-zinc-200 hover:border-white/20 transition"
           >
             <RefreshCw className="w-3 h-3" />
             <span>Sync</span>
           </button>
         </div>
 
-        <div className="h-3 rounded-full bg-white/[0.08] overflow-hidden flex gap-0.5 p-0.5">
-          <div className="h-full rounded-full bg-gradient-to-r from-violet-400 to-fuchsia-400 transition-all duration-500" style={{ width: `${videosPct}%` }} />
-          <div className="h-full rounded-full bg-gradient-to-r from-sky-400 to-cyan-300 transition-all duration-500" style={{ width: `${metaPct}%` }} />
-          <div className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-300 transition-all duration-500" style={{ width: `${dbPct}%` }} />
+        {/* Interactive Recharts Storage Donut + Legend */}
+        <div className="grid grid-cols-1 sm:grid-cols-[140px_1fr] items-center gap-4">
+          <div className="h-[132px] w-[132px] mx-auto relative">
+            <ResponsiveContainer width="100%" height="100%">
+              <PieChart>
+                <Pie
+                  data={chartData}
+                  dataKey="value"
+                  nameKey="name"
+                  innerRadius={44}
+                  outerRadius={60}
+                  paddingAngle={3}
+                  stroke="none"
+                >
+                  {chartData.map((entry, idx) => (
+                    <Cell key={idx} fill={entry.color} />
+                  ))}
+                </Pie>
+                <RechartsTooltip
+                  contentStyle={{
+                    backgroundColor: '#12151c',
+                    border: '1px solid rgba(255,255,255,0.14)',
+                    borderRadius: '10px',
+                    fontSize: '11px',
+                    fontFamily: 'JetBrains Mono, monospace',
+                  }}
+                  formatter={(_val: unknown, _name: unknown, props: { payload?: { bytes?: number; name?: string } }) => [
+                    formatBytes(props?.payload?.bytes || 0),
+                    props?.payload?.name || '',
+                  ]}
+                />
+              </PieChart>
+            </ResponsiveContainer>
+            <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+              <span className="text-[9.5px] font-mono uppercase text-zinc-500">Total</span>
+              <span className="text-xs font-mono font-bold text-white">
+                {formatBytes(totalIndexedBytes)}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-2 text-xs font-mono">
+            {[
+              { label: 'Media Files', bytes: storage?.videos_bytes, color: SLICE_COLORS[0] },
+              { label: 'Artwork & Subtitles', bytes: storage?.metadata_bytes, color: SLICE_COLORS[1] },
+              { label: 'Database', bytes: storage?.db_bytes, color: SLICE_COLORS[2] },
+            ].map((row) => (
+              <div
+                key={row.label}
+                className="px-3 py-2 rounded-xl dc-docs-panel flex items-center justify-between gap-2"
+              >
+                <span className="inline-flex items-center gap-2 text-zinc-300">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: row.color }}
+                  />
+                  <span>{row.label}</span>
+                </span>
+                <span className="font-bold text-white">{formatBytes(row.bytes)}</span>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-mono">
-          <div className="p-3 rounded-xl bg-violet-500/[0.07] border border-violet-400/25">
-            <p className="text-[10px] uppercase text-violet-300 font-bold">🎬 Media Files</p>
-            <p className="font-bold text-white mt-0.5">{formatBytes(storage?.videos_bytes)}</p>
-          </div>
-          <div className="p-3 rounded-xl bg-sky-500/[0.07] border border-sky-400/25">
-            <p className="text-[10px] uppercase text-sky-300 font-bold">🖼️ Artwork &amp; Subs</p>
-            <p className="font-bold text-zinc-100 mt-0.5">{formatBytes(storage?.metadata_bytes)}</p>
-          </div>
-          <div className="p-3 rounded-xl bg-amber-500/[0.07] border border-amber-400/25">
-            <p className="text-[10px] uppercase text-amber-300 font-bold">⚡ Database</p>
-            <p className="font-bold text-zinc-200 mt-0.5">{formatBytes(storage?.db_bytes)}</p>
-          </div>
-        </div>
-
-        {/* Optional 85% Auto-Evict Disk Guard (Drive-backed non-Vault copies only) */}
-        <div className="p-3 rounded-xl bg-[#0d0f12] border border-white/[0.08] space-y-2.5">
+        {/* 85% Auto-Evict Disk Guard */}
+        <div className="p-3.5 rounded-xl dc-docs-panel space-y-2.5">
           <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               <ShieldCheck
                 className={`w-4 h-4 shrink-0 ${policy?.enabled ? 'text-emerald-400' : 'text-zinc-500'}`}
               />
@@ -121,7 +182,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
                   </span>
                   {typeof policy?.used_pct === 'number' && (
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold ${
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold ${
                         policy.used_pct >= (policy.threshold_pct ?? 85)
                           ? 'bg-rose-500/20 text-rose-300 border border-rose-400/35'
                           : 'bg-white/[0.06] text-zinc-300'
@@ -131,7 +192,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
                     </span>
                   )}
                 </div>
-                <p className="text-[10.5px] text-zinc-400 leading-snug mt-0.5">
+                <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
                   Auto-converts oldest non-Vault Google Drive copies to Cloud-Only when disk &gt;{' '}
                   {policy?.threshold_pct ?? 85}%. Vault &amp; unbacked files stay untouched.
                 </p>
@@ -203,7 +264,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
                   }
                 })
               }
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-400/30 transition disabled:opacity-40 shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/14 hover:bg-amber-500/22 text-amber-300 border border-amber-400/30 transition disabled:opacity-40 shrink-0"
             >
               {busyAction === 'evict_now' ? (
                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -216,6 +277,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
         </div>
       </div>
 
+      {/* Maintenance Actions */}
       <div className="pt-3 border-t border-white/[0.08] grid grid-cols-2 gap-2">
         <button
           type="button"
@@ -231,7 +293,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               }
             })
           }
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 border border-sky-400/35 transition disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-[#2dd4bf]/12 hover:bg-[#2dd4bf]/20 text-[#2dd4bf] border border-[#2dd4bf]/30 transition disabled:opacity-50"
         >
           {busyAction === 'scan' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FolderSearch className="w-3.5 h-3.5" />}
           <span>{busyAction === 'scan' ? 'Scanning...' : 'Scan Storage'}</span>
@@ -255,7 +317,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               }
             })
           }
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border border-white/10 transition disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold dc-docs-panel hover:border-white/25 text-zinc-200 transition disabled:opacity-50"
         >
           {busyAction === 'dedupe' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
           <span>{busyAction === 'dedupe' ? 'Working...' : 'Deduplicate'}</span>
@@ -280,7 +342,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               }
             })
           }
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border border-white/10 transition disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold dc-docs-panel hover:border-white/25 text-zinc-200 transition disabled:opacity-50"
         >
           {busyAction === 'cache' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
           <span>{busyAction === 'cache' ? 'Clearing...' : 'Clear Cache'}</span>
@@ -305,7 +367,7 @@ export const AdminStorageCard: React.FC<AdminStorageCardProps> = ({
               }
             })
           }
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 border border-rose-400/25 transition disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-400/25 transition disabled:opacity-50"
         >
           {busyAction === 'purge' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
           <span>{busyAction === 'purge' ? 'Purging...' : 'Purge Cloud Index'}</span>

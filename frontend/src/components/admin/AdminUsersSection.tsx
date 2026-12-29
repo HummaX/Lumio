@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { KeyRound, Lock, ShieldCheck, SlidersHorizontal, Unlock, Users } from 'lucide-react';
+import { Crown, Eye, KeyRound, Lock, ShieldCheck, SlidersHorizontal, Unlock, User, Users } from 'lucide-react';
 import { api } from '../../api/client';
 import { AdminUserItem, AuthPolicy, UserPermissions } from '../../types';
 import { FEATURE_LIST, resolveUserPermissions } from '../../utils/permissions';
@@ -43,14 +43,14 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
   const [savingPerms, setSavingPerms] = useState(false);
 
   return (
-    <section className="dc-bento-card rounded-2xl p-4 sm:p-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/10">
+    <section className="dc-docs-card rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.08]">
         <div className="flex items-center gap-2.5">
-          <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500/25 via-orange-500/20 to-rose-500/20 border border-amber-400/35 flex items-center justify-center shrink-0">
+          <span className="w-8 h-8 rounded-lg bg-amber-500/12 border border-amber-400/30 flex items-center justify-center shrink-0">
             <Users className="w-4 h-4 text-amber-400" />
           </span>
-          <h2 className="text-sm font-bold text-white">👥 Users &amp; Roles</h2>
-          <span className="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-400/35 font-mono text-[10.5px] font-bold text-amber-200">
+          <h2 className="dc-docs-heading text-sm font-bold text-white">Users &amp; Roles</h2>
+          <span className="px-2 py-0.5 rounded-md dc-docs-panel font-mono text-[10.5px] font-bold text-amber-400">
             {users.length}
           </span>
         </div>
@@ -108,15 +108,22 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                       <span className="text-xs font-bold text-white">{u.display_name || u.username}</span>
                       <span className="font-mono text-[11px] text-sky-300/90">@{u.username}</span>
                       <span
-                        className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border ${
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-mono text-[10px] font-semibold border ${
                           u.role === 'admin'
-                            ? 'bg-violet-500/15 border-violet-400/40 text-violet-200'
+                            ? 'bg-violet-500/15 border-violet-400/35 text-violet-300'
                             : u.role === 'viewer'
-                            ? 'bg-amber-500/15 border-amber-400/35 text-amber-200'
-                            : 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                            ? 'bg-amber-500/12 border-amber-400/30 text-amber-300'
+                            : 'bg-sky-500/12 border-sky-400/30 text-sky-300'
                         }`}
                       >
-                        {u.role === 'admin' ? '👑 admin' : u.role === 'viewer' ? '👁️ viewer' : `⚡ ${u.role}`}
+                        {u.role === 'admin' ? (
+                          <Crown className="w-2.5 h-2.5" />
+                        ) : u.role === 'viewer' ? (
+                          <Eye className="w-2.5 h-2.5" />
+                        ) : (
+                          <User className="w-2.5 h-2.5" />
+                        )}
+                        <span>{u.role}</span>
                       </span>
                       {u.disabled && (
                         <span className="px-2 py-0.5 rounded-md font-mono text-[10px] bg-rose-500/15 border border-rose-500/40 text-rose-300">

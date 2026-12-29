@@ -10,6 +10,7 @@ import {
   Home,
   Link2,
   LogOut,
+  Map as MapIcon,
   Moon,
   Plus,
   Search,
@@ -121,6 +122,7 @@ interface NavbarProps {
   onOpenDevices?: () => void;
   onNavigateAdmin?: () => void;
   onNavigateDocs?: () => void;
+  onNavigateRoadmap?: () => void;
   onLogout: () => void;
 }
 
@@ -138,6 +140,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   onOpenDevices,
   onNavigateAdmin,
   onNavigateDocs,
+  onNavigateRoadmap,
   onLogout,
 }) => {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -435,6 +438,19 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
                         <span>Docs &amp; API</span>
                       </button>
                     )}
+                    {onNavigateRoadmap && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          onNavigateRoadmap();
+                        }}
+                        className="w-full px-3 py-2 rounded-xl hover:bg-white/[0.07] flex items-center gap-2.5 text-xs font-medium text-zinc-200 hover:text-white transition"
+                      >
+                        <MapIcon className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>1-Year Roadmap</span>
+                      </button>
+                    )}
                     {authRequired && (
                       <button
                         type="button"
@@ -592,6 +608,20 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               >
                 <BookOpen className="w-4 h-4 text-sky-400" />
                 <span>Docs &amp; API</span>
+              </button>
+            )}
+
+            {onNavigateRoadmap && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileAccountOpen(false);
+                  onNavigateRoadmap();
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-white/5 text-left flex items-center gap-3 text-sm font-medium text-white"
+              >
+                <MapIcon className="w-4 h-4 text-emerald-400" />
+                <span>1-Year Roadmap</span>
               </button>
             )}
 

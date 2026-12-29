@@ -574,7 +574,190 @@ export const API_GROUPS: ApiGroupDoc[] = [
       { method: 'GET', path: '/internal/stream-resolve', access: 'Internal', query: ['kind', 'id', 'username', 'sid', 'auth_mode', 'track', 'asset'], summary: 'Internal HMAC-authenticated resolver used exclusively by go-streamer (404 at Caddy edge).' },
     ],
   },
+  {
+    id: 'roadmap',
+    title: 'Interactive 1-Year Roadmap & Comments',
+    subtitle: '/api/roadmap/* — Custom initiatives, Admin status overrides, priority votes & MongoDB comments',
+    accent: 'text-pink-300',
+    endpoints: [
+      { method: 'GET', path: '/api/roadmap/state', access: 'User', summary: 'Returns custom roadmap items, admin status overrides, vote counts, and all comments grouped by item_id.' },
+      { method: 'POST', path: '/api/roadmap/items', access: 'Admin', body: '{title, quarter, month, track, type, priority, status, summary, deliverables[]}', exampleBody: '{"title":"HDR Tone Mapping","quarter":"Q2","month":4,"track":"Streaming & Playback","type":"upgrade","priority":"P1","status":"planned","summary":"HDR10 to SDR pipeline","deliverables":["FFmpeg filter"]}', summary: 'Creates a custom feature, upgrade, or migration on the 1-Year Roadmap.' },
+      { method: 'PATCH', path: '/api/roadmap/items/{item_id}', access: 'Admin', body: '{status?, quarter?, month?, priority?, admin_note?}', exampleBody: '{"status":"in_progress"}', summary: 'Updates status, target quarter/month, priority, or admin note on any roadmap item.' },
+      { method: 'DELETE', path: '/api/roadmap/items/{item_id}', access: 'Admin', summary: 'Deletes a custom roadmap item and its comments.' },
+      { method: 'POST', path: '/api/roadmap/items/{item_id}/comments', access: 'User', body: '{body, tag?}', exampleBody: '{"body":"Would love this for Android TV!","tag":"idea"}', summary: 'Posts a tagged comment or note on any roadmap item (zero IP/device logging).' },
+      { method: 'DELETE', path: '/api/roadmap/comments/{comment_id}', access: 'User', summary: 'Deletes a comment (author or Admin only).' },
+      { method: 'POST', path: '/api/roadmap/items/{item_id}/vote', access: 'User', summary: 'Toggles a priority upvote on any roadmap item for the signed-in user.' },
+    ],
+  },
 ];
+
+export const QUICK_START_STEPS: Array<{
+  step: string;
+  title: string;
+  summary: string;
+  snippet: string;
+}> = [
+  {
+    step: '01',
+    title: 'Authenticate (Get Your Session)',
+    summary:
+      'Web browsers use HttpOnly cookies + X-CSRF-Token automatically. Mobile apps and scripts pass X-Auth-Token-Mode: mobile to get both an access token and a rotating refresh token.',
+    snippet: `curl -X POST "${REDACTED_BASE_URL}/api/auth/token" \\
+  -H "Content-Type: application/json" \\
+  -H "X-Auth-Token-Mode: mobile" \\
+  -H "X-Client-Id: <DEVICE_ID>" \\
+  -d '{"username":"<USERNAME>","password":"<PASSWORD>"}'`,
+  },
+  {
+    step: '02',
+    title: 'List Library & Request Signed Stream URLs',
+    summary:
+      'Fetch your paginated catalog with your Bearer token, then mint short-lived 15-minute HMAC signed URLs for native <video>, ExoPlayer, posters, sprites, and subtitles.',
+    snippet: `curl "${REDACTED_BASE_URL}/api/media?page=1&limit=24" \\
+  -H "Authorization: Bearer <ACCESS_TOKEN>"
+
+curl -X POST "${REDACTED_BASE_URL}/api/media/<VIDEO_ID>/signed-urls" \\
+  -H "Authorization: Bearer <ACCESS_TOKEN>"`,
+  },
+  {
+    step: '03',
+    title: 'Stream 32 MB Bursts & Watch Live SSE Queue',
+    summary:
+      'Play directly through go-streamer with RFC 9110 Range headers (zero Python GIL overhead) and listen to real-time transfer + Colab AI progress over Server-Sent Events.',
+    snippet: `curl -H "Range: bytes=0-1048575" \\
+  "${REDACTED_BASE_URL}/api/media/<VIDEO_ID>/stream?u=<USERNAME>&exp=<EXP_UNIX>&sig=<HMAC_SIG>"
+
+curl -N "${REDACTED_BASE_URL}/api/media/transfers/stream?u=<USERNAME>&exp=<EXP_UNIX>&sig=<HMAC_SIG>"`,
+  },
+];
+
+export const AUTH_MODES_TABLE: Array<{
+  mode: string;
+  client: string;
+  headers: string;
+  refreshFlow: string;
+}> = [
+  {
+    mode: 'HttpOnly Cookie + CSRF',
+    client: 'Desktop & Mobile Web Browsers',
+    headers: 'Cookie: access_token=<JWT> + X-CSRF-Token: <CSRF_TOKEN>',
+    refreshFlow: 'Automatic silent POST /api/auth/refresh via HttpOnly refresh_token cookie (never exposed to JS).',
+  },
+  {
+    mode: 'Bearer + Rotating JSON Refresh',
+    client: 'Android App & CLI Scripts',
+    headers: 'Authorization: Bearer <ACCESS_TOKEN> + X-Auth-Token-Mode: mobile',
+    refreshFlow: 'Single-flight POST /api/auth/refresh with {"refresh_token":"<REFRESH_TOKEN>"} rotates both tokens atomically.',
+  },
+  {
+    mode: 'HMAC-SHA256 Signed URL',
+    client: '<video>, <img>, ExoPlayer, HLS.js',
+    headers: 'Query: ?u=<USERNAME>&exp=<EXP_UNIX>&sig=<HMAC_SIG>',
+    refreshFlow: 'Short-lived 15 min signature minted via POST /signed-urls and verified identically by FastAPI & go-streamer.',
+  },
+];
+
+export const HTTP_ERROR_CODES: Array<{ code: string; meaning: string; fix: string }> = [
+  { code: '400', meaning: 'Bad Request / Validation Error', fix: 'Check required JSON fields, query types, or file extension.' },
+  { code: '401', meaning: 'Unauthorized / Expired / Revoked Session', fix: 'Call POST /api/auth/refresh with your refresh token, or sign in again.' },
+  { code: '403', meaning: 'Forbidden (Missing Role, Permission, CSRF, or VPN Off)', fix: 'Check Admin role, user feature permissions, X-CSRF-Token header, or WireGuard VPN status.' },
+  { code: '404', meaning: 'Not Found / Tenant Isolated', fix: 'Item does not exist or belongs to another user / hidden Vault.' },
+  { code: '429', meaning: 'Too Many Requests (Rate Limited)', fix: 'Wait for the sliding-window cooldown before retrying login.' },
+  { code: '507', meaning: 'Insufficient SSD Storage (10% Reserve Floor)', fix: 'Enable the 85% Auto-Evict Guard or click Evict Now in Admin → Storage.' },
+];
+
+export function buildRedactedResponsePreview(ep: ApiEndpointDoc): string {
+  if (ep.path === '/api/auth/token' || ep.path === '/api/auth/refresh') {
+    return JSON.stringify(
+      {
+        access_token: '<ACCESS_TOKEN>',
+        refresh_token: '<REFRESH_TOKEN_IF_MOBILE_HEADER>',
+        token_type: 'bearer',
+        expires_in: 604800,
+        username: '<USERNAME>',
+        role: 'member',
+        session_id: '<SESSION_ID>',
+      },
+      null,
+      2
+    );
+  }
+  if (ep.path === '/api/media' && ep.method === 'GET') {
+    return JSON.stringify(
+      {
+        items: [
+          {
+            video_id: '<VIDEO_ID>',
+            title: 'Example Cinema Film (2026)',
+            status: 'LOCAL_READY',
+            resolution_tag: '1080p',
+            file_size_bytes: 3420000000,
+            is_cached_copy: false,
+            has_subtitles: true,
+          },
+        ],
+        page: 1,
+        limit: 24,
+        total: 42,
+        total_pages: 2,
+      },
+      null,
+      2
+    );
+  }
+  if (ep.path.endsWith('/signed-urls')) {
+    return JSON.stringify(
+      {
+        stream_url: `${REDACTED_BASE_URL}/api/media/<VIDEO_ID>/stream?u=<USER>&exp=<EXP>&sig=<HMAC_SIG>`,
+        poster_url: `${REDACTED_BASE_URL}/metadata/<VIDEO_ID>/poster.jpg?u=<USER>&exp=<EXP>&sig=<HMAC_SIG>`,
+        expires_in: 900,
+      },
+      null,
+      2
+    );
+  }
+  if (ep.path === '/api/health/ready') {
+    return JSON.stringify({ status: 'ready', checks: { database: true, storage: true, redis: true } }, null, 2);
+  }
+  if (ep.path === '/api/health/storage-policy') {
+    return JSON.stringify(
+      {
+        enabled: false,
+        threshold_pct: 85,
+        target_pct: 80,
+        used_pct: 58.4,
+        eligible_count: 14,
+        eligible_bytes: 42949672960,
+      },
+      null,
+      2
+    );
+  }
+  if (ep.path === '/api/roadmap/state') {
+    return JSON.stringify(
+      {
+        custom_items: [],
+        overrides: { 'rm-q1-m1-02': { status: 'in_progress' } },
+        votes: { 'rm-q1-m1-02': { count: 4, voted: true } },
+        comments_by_item: {
+          'rm-q1-m1-02': [
+            { comment_id: 'rc-1234', author_username: '<USERNAME>', tag: 'idea', body: 'Add auto-skip toggle!', created_at: '2026-12-29T00:00:00Z' },
+          ],
+        },
+        total_comments: 1,
+      },
+      null,
+      2
+    );
+  }
+  if (ep.path.includes('/stream') && ep.method === 'GET') {
+    return 'HTTP/1.1 206 Partial Content\nContent-Type: video/mp4\nContent-Range: bytes 0-33554431/3420000000\nAccept-Ranges: bytes\nX-Served-By: go-streamer';
+  }
+  if (ep.method === 'DELETE') {
+    return JSON.stringify({ deleted: true }, null, 2);
+  }
+  return JSON.stringify({ status: 'ok', data: '<REDACTED_RESPONSE_PAYLOAD>' }, null, 2);
+}
 
 export function buildRedactedCurl(ep: ApiEndpointDoc): string {
   const querySuffix =

@@ -61,6 +61,7 @@ from backend.routes.media import (
     router as media_router,
 )
 from backend.routes.playlists import router as playlists_router
+from backend.routes.roadmap import router as roadmap_router
 from backend.routes.discover import recover_torrent_transfers_on_startup, router as discover_router
 from backend.routes.subtitles import admin_ai_router, subtitles_router
 from backend.colab_ai_accounts import hydrate_all_profiles_on_boot
@@ -593,7 +594,7 @@ def create_app(
         response = await call_next(request)
         elapsed = time.perf_counter() - start_ts
 
-        if request.url.path in ("/", "/admin", "/drive", "/docs", "/api-docs") or request.url.path.startswith("/static/"):
+        if request.url.path in ("/", "/admin", "/drive", "/docs", "/api-docs", "/roadmap") or request.url.path.startswith("/static/"):
             response.headers.setdefault("Cache-Control", "no-cache")
         response.headers.setdefault("X-Request-ID", req_id)
 
@@ -633,6 +634,7 @@ def create_app(
     app.include_router(client_sessions_router)
     app.include_router(media_router)
     app.include_router(playlists_router)
+    app.include_router(roadmap_router)
     app.include_router(sync_router)
     app.include_router(sync_oauth_callback_router)
     app.include_router(sync_files_media_router)
@@ -771,6 +773,7 @@ def create_app(
 
     @app.get("/docs", include_in_schema=False)
     @app.get("/api-docs", include_in_schema=False)
+    @app.get("/roadmap", include_in_schema=False)
     async def serve_docs_spa():
         if spa_dir is not None:
             return FileResponse(
@@ -778,7 +781,7 @@ def create_app(
                 media_type="text/html",
                 headers={"Cache-Control": "no-cache"},
             )
-        return JSONResponse({"status": "Lumio Docs & API UI"})
+        return JSONResponse({"status": "Lumio Docs, API & Roadmap UI"})
 
     @app.get("/v/{slug}", include_in_schema=False)
     async def serve_secret_vault(slug: str):

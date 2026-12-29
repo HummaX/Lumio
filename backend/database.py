@@ -529,6 +529,10 @@ class MongoMediaRepository(AbstractMediaRepository):
     def playback_events_col(self) -> AsyncIOMotorCollection:
         return self.db["playback_events"]
 
+    @property
+    def roadmap_comments_col(self) -> AsyncIOMotorCollection:
+        return self.db["roadmap_comments"]
+
     async def get_by_id(self, video_id: str) -> Optional[Dict[str, Any]]:
         return await self.videos_col.find_one({"video_id": video_id}, {"_id": 0})
 

@@ -1149,15 +1149,21 @@ const AppContent: React.FC<AppContentProps> = ({
   }
 
   if (isDocsRoute) {
+    const initialDocsTab =
+      routePath === '/roadmap' || routePath.startsWith('/roadmap/') ? 'roadmap' : 'guide';
     return (
       <>
         <Suspense fallback={<div className="min-h-screen" />}>
           <DocsPage
             theme={theme}
             isAdmin={isAdmin}
+            currentUsername={user?.username || 'admin'}
+            initialTab={initialDocsTab}
+            onChangeRoute={(next) => navigateTo(next)}
             onToggleTheme={toggleTheme}
             onBackToCinema={() => navigateTo('/')}
             onNavigateAdmin={isAdmin ? () => navigateTo('/admin') : undefined}
+            onNotify={showToast}
           />
         </Suspense>
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
@@ -1329,6 +1335,7 @@ const AppContent: React.FC<AppContentProps> = ({
         onOpenDevices={() => setDevicesModalOpen(true)}
         onNavigateAdmin={() => navigateTo('/admin')}
         onNavigateDocs={() => navigateTo('/docs')}
+        onNavigateRoadmap={() => navigateTo('/roadmap')}
         onLogout={async () => {
           await api.logout();
           clearClientSessionState();
@@ -1917,7 +1924,9 @@ export const App: React.FC = () => {
     routePath === '/docs' ||
     routePath.startsWith('/docs/') ||
     routePath === '/api-docs' ||
-    routePath.startsWith('/api-docs/');
+    routePath.startsWith('/api-docs/') ||
+    routePath === '/roadmap' ||
+    routePath.startsWith('/roadmap/');
 
   const handleTransferReady = useCallback(
     (title: string) => {

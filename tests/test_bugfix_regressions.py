@@ -2552,6 +2552,111 @@ class BugfixRegressionTests(unittest.TestCase):
             )
             self.assertEqual(after_lo.status_code, 401)
 
+    def test_roadmap_crud_comments_votes_rbac_and_spa_routes(self):
+        from backend.auth import hash_password, rate_limiter
+
+        cfg = Settings(
+            _env_file=None,
+            STORAGE_DIR=str(self.storage),
+            DISABLE_AUTH=False,
+            RESERVED_DISK_RATIO=0.0,
+            MIN_FREE_DISK_BYTES=0,
+        )
+        for uname, role, pw in (
+            ("admin", "admin", "AdminPass123!"),
+            ("alice", "member", "AlicePass123!"),
+            ("bob", "member", "BobPass123!"),
+        ):
+            asyncio.run(
+                self.repo.save_user(
+                    {
+                        "username": uname,
+                        "password_hash": hash_password(pw),
+                        "role": role,
+                        "created_at": "2026-12-29T00:00:00Z",
+                    }
+                )
+            )
+        rate_limiter.reset("testclient")
+        rate_limiter.reset("127.0.0.1")
+
+        app = create_app(settings=cfg, db=self.repo, testing=True)
+        with TestClient(app) as client:
+            # 1. /docs, /api-docs, /roadmap return 200 SPA without raw Swagger UI
+            for p in ("/docs", "/api-docs", "/roadmap"):
+                resp = client.get(p)
+                self.assertEqual(resp.status_code, 200)
+                self.assertNotIn("swagger-ui", resp.text.lower())
+
+            admin_tok = client.post("/api/auth/token", json={"username": "admin", "password": "AdminPass123!"}).json()["access_token"]
+            alice_tok = client.post("/api/auth/token", json={"username": "alice", "password": "AlicePass123!"}).json()["access_token"]
+            bob_tok = client.post("/api/auth/token", json={"username": "bob", "password": "BobPass123!"}).json()["access_token"]
+            admin_h = {"Authorization": f"Bearer {admin_tok}"}
+            alice_h = {"Authorization": f"Bearer {alice_tok}"}
+            bob_h = {"Authorization": f"Bearer {bob_tok}"}
+
+            # 2. Non-admin cannot create or modify roadmap items (403)
+            self.assertEqual(
+                client.post(
+                    "/api/roadmap/items",
+                    json={"title": "Unauthorized Feature", "quarter": "Q2", "month": 4},
+                    headers=alice_h,
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                client.patch("/api/roadmap/items/rm-q1-m1-02", json={"status": "shipped"}, headers=alice_h).status_code,
+                403,
+            )
+
+            # 3. Admin creates custom item and updates a seeded item's status
+            created = client.post(
+                "/api/roadmap/items",
+                json={
+                    "title": "Custom Dolby Vision Tone Mapper",
+                    "quarter": "Q2",
+                    "month": 5,
+                    "track": "Streaming & Playback",
+                    "type": "upgrade",
+                    "priority": "P0",
+                    "status": "in_progress",
+                    "summary": "Custom planned item",
+                    "deliverables": ["Filter pipeline", "UI toggle"],
+                },
+                headers=admin_h,
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            custom_id = created.json()["item"]["id"]
+
+            ov = client.patch("/api/roadmap/items/rm-q1-m1-02", json={"status": "in_progress"}, headers=admin_h)
+            self.assertEqual(ov.status_code, 200)
+
+            # 4. Alice posts a tagged comment & upvotes; Bob cannot delete Alice's comment (403); Alice can
+            c_res = client.post(
+                f"/api/roadmap/items/{custom_id}/comments",
+                json={"body": "Really excited for this!", "tag": "idea"},
+                headers=alice_h,
+            )
+            self.assertEqual(c_res.status_code, 200, c_res.text)
+            cid = c_res.json()["comment"]["comment_id"]
+
+            v1 = client.post(f"/api/roadmap/items/{custom_id}/vote", headers=alice_h).json()
+            self.assertEqual(v1["count"], 1)
+            self.assertTrue(v1["voted"])
+
+            state = client.get("/api/roadmap/state", headers=bob_h).json()
+            self.assertEqual(len(state["custom_items"]), 1)
+            self.assertEqual(state["overrides"]["rm-q1-m1-02"]["status"], "in_progress")
+            self.assertEqual(state["votes"][custom_id]["count"], 1)
+            self.assertFalse(state["votes"][custom_id]["voted"])
+            self.assertEqual(state["total_comments"], 1)
+
+            self.assertEqual(client.delete(f"/api/roadmap/comments/{cid}", headers=bob_h).status_code, 403)
+            self.assertEqual(client.delete(f"/api/roadmap/comments/{cid}", headers=alice_h).status_code, 200)
+
+            # 5. Admin deletes custom item cleanly
+            self.assertEqual(client.delete(f"/api/roadmap/items/{custom_id}", headers=admin_h).status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

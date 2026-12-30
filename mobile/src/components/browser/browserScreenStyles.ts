@@ -3,7 +3,7 @@ import { StyleSheet } from 'react-native';
 export const browserStyles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#06080e',
+    backgroundColor: '#0b0d11',
   },
   omniboxRow: {
     flexDirection: 'row',
@@ -11,13 +11,13 @@ export const browserStyles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: '#0a0d16',
+    backgroundColor: '#0b0d11',
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(148,163,255,0.14)',
+    borderBottomColor: 'rgba(255,255,255,0.08)',
   },
   omniboxRowPrivate: {
-    backgroundColor: '#0f0a24',
-    borderBottomColor: 'rgba(192,132,252,0.22)',
+    backgroundColor: '#120c22',
+    borderBottomColor: 'rgba(192,132,252,0.24)',
   },
   omniboxPill: {
     flex: 1,
@@ -25,17 +25,17 @@ export const browserStyles = StyleSheet.create({
     alignItems: 'center',
     height: 42,
     borderRadius: 21,
-    backgroundColor: '#111625',
+    backgroundColor: '#12151c',
     paddingHorizontal: 13,
     borderWidth: 1,
-    borderColor: 'rgba(148,163,255,0.2)',
+    borderColor: 'rgba(255,255,255,0.1)',
   },
   omniboxPillFocused: {
-    borderColor: 'rgba(56,189,248,0.65)',
-    backgroundColor: '#141c33',
+    borderColor: 'rgba(240,106,106,0.62)',
+    backgroundColor: '#171b24',
   },
   omniboxPillPrivate: {
-    backgroundColor: '#181138',
+    backgroundColor: '#1b1333',
     borderColor: 'rgba(192,132,252,0.48)',
   },
   omniboxLeadingIcon: {
@@ -61,37 +61,37 @@ export const browserStyles = StyleSheet.create({
     borderWidth: 1,
   },
   shieldsBtnOn: {
-    backgroundColor: 'rgba(56,189,248,0.14)',
-    borderColor: 'rgba(56,189,248,0.42)',
+    backgroundColor: 'rgba(45,212,191,0.12)',
+    borderColor: 'rgba(45,212,191,0.38)',
   },
   shieldsBtnOff: {
-    backgroundColor: '#111625',
-    borderColor: 'rgba(148,163,255,0.18)',
+    backgroundColor: '#12151c',
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   shieldsCountPill: {
     position: 'absolute',
-    top: 0,
-    right: -1,
+    top: -1,
+    right: -2,
     minWidth: 16,
     height: 15,
     borderRadius: 8,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f06a6a',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
   },
   shieldsCountText: {
-    color: '#06080e',
+    color: '#ffffff',
     fontSize: 9,
     fontWeight: '900',
   },
   progressTrack: {
     height: 2.5,
-    backgroundColor: 'rgba(148,163,255,0.12)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
   },
   progressFill: {
     height: '100%',
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#2dd4bf',
   },
   findBar: {
     flexDirection: 'row',

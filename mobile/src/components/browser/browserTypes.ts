@@ -141,7 +141,7 @@ export interface BrowserModalsProps {
   onAddSpeedDial: (dial: Omit<SpeedDialItem, 'id' | 'short'>) => void;
   onToggleDesktopMode: () => void;
   onSelectTab: (id: string) => void;
-  onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
+  onOpenNewTab: (url?: string, isPrivate?: boolean, opts?: { background?: boolean }) => void;
   onCloseTab: (id: string) => void;
   onCloseAllTabs: () => void;
   onReloadTab: () => void;

@@ -74,9 +74,9 @@ export const BlockedRedirectToast: React.FC<BlockedRedirectToastProps> = ({
             <Text style={styles.blockText}>Block</Text>
           </TouchableOpacity>
           {onOpenNewTab ? (
-            <TouchableOpacity onPress={onOpenNewTab} style={styles.newTabBtn} activeOpacity={0.8} accessibilityLabel={`Open ${host} in new tab`}>
-              <PlusSquare size={11.5} color="#ddd6fe" />
-              <Text style={styles.newTabText}>New Tab</Text>
+            <TouchableOpacity onPress={onOpenNewTab} style={styles.newTabBtn} activeOpacity={0.8} accessibilityLabel={`Open ${host} in background tab`}>
+              <PlusSquare size={11.5} color="#99f6e4" />
+              <Text style={styles.newTabText}>Bg Tab</Text>
             </TouchableOpacity>
           ) : null}
           <TouchableOpacity onPress={onAllow} style={styles.allowBtn} activeOpacity={0.8} accessibilityLabel={`Allow ${host}`}>
@@ -179,12 +179,12 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 7,
     borderRadius: 11,
-    backgroundColor: 'rgba(139, 92, 246, 0.18)',
+    backgroundColor: 'rgba(45, 212, 191, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(167, 139, 250, 0.42)',
+    borderColor: 'rgba(45, 212, 191, 0.42)',
   },
   newTabText: {
-    color: '#ede9fe',
+    color: '#99f6e4',
     fontSize: 11.5,
     fontWeight: '800',
   },
@@ -196,10 +196,10 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 7,
     borderRadius: 11,
-    backgroundColor: '#38bdf8',
+    backgroundColor: '#f06a6a',
   },
   allowText: {
-    color: '#090a0c',
+    color: '#ffffff',
     fontSize: 11.5,
     fontWeight: '800',
   },

@@ -4,7 +4,7 @@ import WebView, { WebViewMessageEvent, WebViewNavigation } from 'react-native-we
 import { BrowserTab, SniffedMediaItem } from '../../types';
 import { DESKTOP_CHROME_UA, isBlockedRequest, MOBILE_CHROME_UA } from '../../services/adblock';
 import { BrowserPrefs, shouldBlockStrictRedirect } from '../../utils/browserConfig';
-import { getHostLabel, isNewTabUrl, KILL_WEBVIEW_MEDIA_JS, PAUSE_WEBVIEW_MEDIA_JS } from './browserTypes';
+import { getHostLabel, isNewTabUrl, KILL_WEBVIEW_MEDIA_JS, NEWTAB_URL, PAUSE_WEBVIEW_MEDIA_JS } from './browserTypes';
 import { browserStyles as styles } from './browserScreenStyles';
 
 interface BrowserWebTabViewProps {
@@ -23,7 +23,7 @@ interface BrowserWebTabViewProps {
   pushHistory: (url: string, title: string, isPrivate?: boolean) => void;
   incrementBlocked: (tabId: string, delta?: number) => void;
   showBlockedRedirectBanner: (url: string) => void;
-  onGoHome: () => void;
+  onNavigateTab: (tabId: string, target: string) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
   onNotify: (msg: string) => void;
   onWebViewMessage: (tabId: string, desktopMode: boolean | undefined, tabUrl: string, ev: WebViewMessageEvent) => void;
@@ -45,7 +45,7 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
   pushHistory,
   incrementBlocked,
   showBlockedRedirectBanner,
-  onGoHome,
+  onNavigateTab,
   onStartDownload,
   onNotify,
   onWebViewMessage,
@@ -53,6 +53,7 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
   // Capture latest URL on mount so waking a hibernated tab restores its last page without reloading live tabs
   const mountUriRef = useRef(tab.url && !isNewTabUrl(tab.url) ? tab.url : tab.initialUrl);
   const localWvRef = useRef<WebView | null>(null);
+  const lastProgressRef = useRef(0);
 
   // Pause media immediately whenever this tab is switched to background
   useEffect(() => {
@@ -74,148 +75,162 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
   }, []);
 
   return (
-  <View style={[styles.webWrap, !isCurrent && styles.hiddenWebView]} pointerEvents={isCurrent ? 'auto' : 'none'}>
-    <WebView
-      ref={(el) => {
-        localWvRef.current = el;
-        webViewRefs.current[tab.id] = el;
-      }}
-      source={{ uri: mountUriRef.current }}
-      userAgent={tab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA}
-      incognito={Boolean(tab.isPrivate)}
-      javaScriptEnabled
-      domStorageEnabled
-      allowsInlineMediaPlayback
-      allowsFullscreenVideo
-      pullToRefreshEnabled
-      mediaPlaybackRequiresUserAction={false}
-      mixedContentMode="never"
-      setSupportMultipleWindows={false}
-      injectedJavaScriptBeforeContentLoaded={tab.adblockEnabled ? injectedScriptOn : injectedScriptOff}
-      injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
-      injectedJavaScriptForMainFrameOnly={false}
-      onLoadStart={() => updateTab(tab.id, { loading: true, error: null, progress: 0.15 })}
-      onLoadProgress={(ev) => updateTab(tab.id, { progress: ev.nativeEvent.progress || 0.3 })}
-      onLoadEnd={() => {
-        updateTab(tab.id, { loading: false, progress: 1 });
-        syncNativeBlockedDelta(tab.id);
-      }}
-      onError={(ev) => updateTab(tab.id, { loading: false, error: ev.nativeEvent.description || 'Failed to load page' })}
-      renderError={(_domain, code, desc) => (
-        <View style={styles.errorPage}>
-          <Text style={styles.errorPageTitle}>Page couldn’t be loaded</Text>
-          <Text style={styles.errorPageDetail}>{desc || `Network error (${code})`}</Text>
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
-            <TouchableOpacity
-              onPress={() => {
-                lastIntentionalNavRef.current = Date.now();
-                webViewRefs.current[tab.id]?.reload();
-              }}
-              style={styles.errorPageBtn}
-            >
-              <Text style={styles.errorPageBtnText}>Try Again</Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={onGoHome} style={styles.errorPageHomeBtn}>
-              <Text style={styles.errorPageHomeBtnText}>Home</Text>
-            </TouchableOpacity>
+    <View style={[styles.webWrap, !isCurrent && styles.hiddenWebView]} pointerEvents={isCurrent ? 'auto' : 'none'}>
+      <WebView
+        ref={(el) => {
+          localWvRef.current = el;
+          webViewRefs.current[tab.id] = el;
+        }}
+        source={{ uri: mountUriRef.current }}
+        userAgent={tab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA}
+        incognito={Boolean(tab.isPrivate)}
+        javaScriptEnabled
+        domStorageEnabled
+        cacheEnabled
+        thirdPartyCookiesEnabled={!tab.isPrivate}
+        androidLayerType="hardware"
+        overScrollMode="never"
+        allowsInlineMediaPlayback
+        allowsFullscreenVideo
+        pullToRefreshEnabled
+        mediaPlaybackRequiresUserAction={!isCurrent}
+        mixedContentMode="never"
+        setSupportMultipleWindows={false}
+        injectedJavaScriptBeforeContentLoaded={tab.adblockEnabled ? injectedScriptOn : injectedScriptOff}
+        injectedJavaScriptBeforeContentLoadedForMainFrameOnly={false}
+        injectedJavaScriptForMainFrameOnly={false}
+        onLoadStart={() => {
+          lastProgressRef.current = 0.12;
+          updateTab(tab.id, { loading: true, error: null, progress: 0.12 });
+        }}
+        onLoadProgress={(ev) => {
+          const next = ev.nativeEvent.progress || 0.25;
+          // Throttle React tree updates during page load (~75% fewer re-renders)
+          if (next < 0.99 && Math.abs(next - lastProgressRef.current) < 0.08) return;
+          lastProgressRef.current = next;
+          updateTab(tab.id, { progress: next });
+        }}
+        onLoadEnd={() => {
+          lastProgressRef.current = 1;
+          updateTab(tab.id, { loading: false, progress: 1 });
+          syncNativeBlockedDelta(tab.id);
+        }}
+        onError={(ev) => updateTab(tab.id, { loading: false, error: ev.nativeEvent.description || 'Failed to load page' })}
+        renderError={(_domain, code, desc) => (
+          <View style={styles.errorPage}>
+            <Text style={styles.errorPageTitle}>Page couldn’t be loaded</Text>
+            <Text style={styles.errorPageDetail}>{desc || `Network error (${code})`}</Text>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  lastIntentionalNavRef.current = Date.now();
+                  webViewRefs.current[tab.id]?.reload();
+                }}
+                style={styles.errorPageBtn}
+              >
+                <Text style={styles.errorPageBtnText}>Try Again</Text>
+              </TouchableOpacity>
+              <TouchableOpacity onPress={() => onNavigateTab(tab.id, NEWTAB_URL)} style={styles.errorPageHomeBtn}>
+                <Text style={styles.errorPageHomeBtnText}>Home</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
-      )}
-      onNavigationStateChange={(nav: WebViewNavigation) => {
-        const nextBase = (nav.url || '').split('#')[0];
-        const prevBase = pageBaseByTabRef.current[tab.id];
-        if (nextBase && prevBase && nextBase !== prevBase) {
-          setSniffedByTab((prev) => (prev[tab.id]?.length ? { ...prev, [tab.id]: [] } : prev));
-        }
-        if (nextBase) pageBaseByTabRef.current[tab.id] = nextBase;
+        )}
+        onNavigationStateChange={(nav: WebViewNavigation) => {
+          const nextBase = (nav.url || '').split('#')[0];
+          const prevBase = pageBaseByTabRef.current[tab.id];
+          if (nextBase && prevBase && nextBase !== prevBase) {
+            setSniffedByTab((prev) => (prev[tab.id]?.length ? { ...prev, [tab.id]: [] } : prev));
+          }
+          if (nextBase) pageBaseByTabRef.current[tab.id] = nextBase;
 
-        const cleanTitle = nav.title || getHostLabel(nav.url);
-        updateTab(tab.id, {
-          url: nav.url,
-          title: cleanTitle,
-          canGoBack: nav.canGoBack,
-          canGoForward: nav.canGoForward,
-          loading: nav.loading,
-        });
-        if (!nav.loading && nav.url && !isNewTabUrl(nav.url)) {
-          pushHistory(nav.url, cleanTitle, tab.isPrivate);
-        }
-      }}
-      onShouldStartLoadWithRequest={(req) => {
-        const u = req.url || '';
-        if (allowOnceUrlRef.current) {
-          if (Date.now() > allowOnceUrlRef.current.expiresAt) {
-            allowOnceUrlRef.current = null;
-          } else {
-            const allowed = allowOnceUrlRef.current.url;
-            const sameExact = allowed === u;
-            const sameHost = Boolean(getHostLabel(allowed) && getHostLabel(allowed) === getHostLabel(u));
-            if (sameExact || sameHost) {
+          const cleanTitle = nav.title || getHostLabel(nav.url);
+          updateTab(tab.id, {
+            url: nav.url,
+            title: cleanTitle,
+            canGoBack: nav.canGoBack,
+            canGoForward: nav.canGoForward,
+            loading: nav.loading,
+          });
+          if (!nav.loading && nav.url && !isNewTabUrl(nav.url)) {
+            pushHistory(nav.url, cleanTitle, tab.isPrivate);
+          }
+        }}
+        onShouldStartLoadWithRequest={(req) => {
+          const u = req.url || '';
+          if (allowOnceUrlRef.current) {
+            if (Date.now() > allowOnceUrlRef.current.expiresAt) {
               allowOnceUrlRef.current = null;
-              return true;
+            } else {
+              const allowed = allowOnceUrlRef.current.url;
+              const sameExact = allowed === u;
+              const sameHost = Boolean(getHostLabel(allowed) && getHostLabel(allowed) === getHostLabel(u));
+              if (sameExact || sameHost) {
+                allowOnceUrlRef.current = null;
+                return true;
+              }
             }
           }
-        }
-        if (!u || u.startsWith('http://') || u.startsWith('https://')) {
-          if (tab.adblockEnabled && isBlockedRequest(u, getHostLabel(tab.url))) {
-            incrementBlocked(tab.id);
-            return false;
+          if (!u || u.startsWith('http://') || u.startsWith('https://')) {
+            if (tab.adblockEnabled && isBlockedRequest(u, getHostLabel(tab.url))) {
+              incrementBlocked(tab.id);
+              return false;
+            }
+            const isIntentional =
+              Date.now() - lastIntentionalNavRef.current < 1600 ||
+              isNewTabUrl(tab.url);
+            const isTopFrame = req.isTopFrame !== false;
+            if (
+              isTopFrame &&
+              shouldBlockStrictRedirect(u, tab.url, {
+                strictMode: browserPrefsRef.current.strictPopupLock,
+                isIntentionalNav: isIntentional,
+              })
+            ) {
+              incrementBlocked(tab.id);
+              showBlockedRedirectBanner(u);
+              return false;
+            }
+            return true;
           }
-          const isIntentional =
-            Date.now() - lastIntentionalNavRef.current < 1600 ||
-            isNewTabUrl(tab.url);
-          const isTopFrame = req.isTopFrame !== false;
-          if (
-            isTopFrame &&
-            shouldBlockStrictRedirect(u, tab.url, {
-              strictMode: browserPrefsRef.current.strictPopupLock,
-              isIntentionalNav: isIntentional,
-            })
-          ) {
-            incrementBlocked(tab.id);
-            showBlockedRedirectBanner(u);
-            return false;
+          if (u.startsWith('blob:')) {
+            return true;
           }
-          return true;
-        }
-        if (u.startsWith('blob:')) {
-          return true;
-        }
-        if (u.startsWith('about:')) {
-          // Block top-frame about:blank popup hijacks while allowing internal subframes
-          return req.isTopFrame === false;
-        }
-        if (/^(?:intent|market|tel|sms|mailto):/i.test(u)) {
-          incrementBlocked(tab.id);
-        }
-        return false;
-      }}
-      onFileDownload={({ nativeEvent }) => {
-        const dlUrl = nativeEvent?.downloadUrl;
-        if (!dlUrl) return;
-        const ua = tab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
-        let origin = '';
-        try {
-          origin = new URL(tab.url).origin;
-        } catch {
-          origin = '';
-        }
-        const dlHeaders: Record<string, string> = { Referer: tab.url, 'User-Agent': ua, Accept: '*/*' };
-        if (origin) dlHeaders.Origin = origin;
-        onStartDownload(dlUrl, tab.title || 'Download', dlHeaders);
-        onNotify('Download queued');
-      }}
-      onMessage={(ev) => onWebViewMessage(tab.id, tab.desktopMode, tab.url, ev)}
-    />
+          if (u.startsWith('about:')) {
+            // Block top-frame about:blank popup hijacks while allowing internal subframes
+            return req.isTopFrame === false;
+          }
+          if (/^(?:intent|market|tel|sms|mailto):/i.test(u)) {
+            incrementBlocked(tab.id);
+          }
+          return false;
+        }}
+        onFileDownload={({ nativeEvent }) => {
+          const dlUrl = nativeEvent?.downloadUrl;
+          if (!dlUrl) return;
+          const ua = tab.desktopMode ? DESKTOP_CHROME_UA : MOBILE_CHROME_UA;
+          let origin = '';
+          try {
+            origin = new URL(tab.url).origin;
+          } catch {
+            origin = '';
+          }
+          const dlHeaders: Record<string, string> = { Referer: tab.url, 'User-Agent': ua, Accept: '*/*' };
+          if (origin) dlHeaders.Origin = origin;
+          onStartDownload(dlUrl, tab.title || 'Download', dlHeaders);
+          onNotify('Download queued');
+        }}
+        onMessage={(ev) => onWebViewMessage(tab.id, tab.desktopMode, tab.url, ev)}
+      />
 
-    {tab.error && (
-      <View style={styles.errorBanner}>
-        <Text style={styles.errorText} numberOfLines={2}>{tab.error}</Text>
-        <TouchableOpacity onPress={() => webViewRefs.current[tab.id]?.reload()} style={styles.retryBtn}>
-          <Text style={styles.retryBtnText}>Reload</Text>
-        </TouchableOpacity>
-      </View>
-    )}
-  </View>
+      {tab.error && (
+        <View style={styles.errorBanner}>
+          <Text style={styles.errorText} numberOfLines={2}>{tab.error}</Text>
+          <TouchableOpacity onPress={() => webViewRefs.current[tab.id]?.reload()} style={styles.retryBtn}>
+            <Text style={styles.retryBtnText}>Reload</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
   );
 });

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import WebView from 'react-native-webview';
-import { Download } from 'lucide-react-native';
+import { ArrowUpRight, Download, Layers } from 'lucide-react-native';
 import { BrowserTab, PlayerLaunchRequest, SniffedMediaItem } from '../types';
 import { buildAdblockAndSnifferScript, buildLiveHideRuleJs } from '../services/adblock';
 import { nativeBrowserBridge } from '../services/nativeBrowserBridge';
@@ -49,6 +49,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
   const [findQuery, setFindQuery] = useState(''); const [selectedFolder, setSelectedFolder] = useState<string>('All');
   const [editingDials, setEditingDials] = useState(false); const [quickSearchSiteHost, setQuickSearchSiteHost] = useState<string | null>(null);
   const [blockedRedirect, setBlockedRedirect] = useState<{ url: string; host: string } | null>(null);
+  const [bgTabNotice, setBgTabNotice] = useState<{ tabId: string; host: string; isPrivate?: boolean } | null>(null);
   const [recentTabOrder, setRecentTabOrder] = useState<string[]>([]);
   const [siteInfoOpen, setSiteInfoOpen] = useState(false); const [customRulesOpen, setCustomRulesOpen] = useState(false);
   const [longPressLink, setLongPressLink] = useState<LongPressTarget | null>(null);
@@ -56,6 +57,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
 
   const omniboxBlurTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const redirectBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bgTabTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tabsRef = useRef(tabs); tabsRef.current = tabs;
   const activeTabRef = useRef(activeTab); activeTabRef.current = activeTab;
   const webViewRefs = useRef<Record<string, WebView | null>>({});
@@ -69,8 +71,39 @@ export const BrowserScreen = React.memo(function BrowserScreen({
   const onStartDownloadRef = useRef(onStartDownload); onStartDownloadRef.current = onStartDownload;
   const onNotifyRef = useRef(onNotify); onNotifyRef.current = onNotify;
 
+  // Shallow-equality guard prevents unnecessary array clones and tree re-renders on duplicate WebView events
   const updateTab = useCallback((id: string, patch: Partial<BrowserTab>) => {
-    setTabs((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+    setTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === id);
+      if (idx < 0) return prev;
+      const cur = prev[idx];
+      let changed = false;
+      for (const key of Object.keys(patch) as Array<keyof BrowserTab>) {
+        if (cur[key] !== patch[key]) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = prev.slice();
+      next[idx] = { ...cur, ...patch };
+      return next;
+    });
+  }, []);
+
+  const handleBackgroundTabOpened = useCallback((tab: BrowserTab) => {
+    const curId = activeTabRef.current?.id;
+    setRecentTabOrder((prev) => {
+      const rest = prev.filter((id) => id !== curId && id !== tab.id);
+      return (curId ? [curId, tab.id, ...rest] : [tab.id, ...rest]).slice(0, 6);
+    });
+    if (bgTabTimerRef.current) clearTimeout(bgTabTimerRef.current);
+    setBgTabNotice({
+      tabId: tab.id,
+      host: tab.title || 'New tab',
+      isPrivate: tab.isPrivate,
+    });
+    bgTabTimerRef.current = setTimeout(() => setBgTabNotice(null), 4000);
   }, []);
 
   const storage = useBrowserStorage(setTabs, activeTab, onNotify);
@@ -108,7 +141,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
     updateTab, setTabs, setActiveTabId, setBottomBarHidden, setTabsModalOpen, setMenuOpen, setMediaSheetOpen,
     setShieldsOpen, setBookmarksOpen, setHistoryOpen, setFindOpen, setSniffedByTab,
     setBrowserPrefs: storage.setBrowserPrefs, setSpeedDials: storage.setSpeedDials,
-    setBlockedRedirect, syncScreenAwake, onNotify,
+    setBlockedRedirect, onBackgroundTabOpened: handleBackgroundTabOpened, syncScreenAwake, onNotify,
   });
 
   const media = useBrowserMediaActions({
@@ -156,14 +189,15 @@ export const BrowserScreen = React.memo(function BrowserScreen({
     nativeBrowserBridge.setWebViewsPaused(true);
     if (redirectBannerTimerRef.current) clearTimeout(redirectBannerTimerRef.current);
     if (omniboxBlurTimerRef.current) clearTimeout(omniboxBlurTimerRef.current);
+    if (bgTabTimerRef.current) clearTimeout(bgTabTimerRef.current);
   }, []);
 
   useEffect(() => {
-    if (!isActive || !activeTab || isNewTabUrl(activeTab.url)) return;
+    if (!effectivelyActive || !activeTab || isNewTabUrl(activeTab.url)) return;
     storage.syncNativeBlockedDelta(activeTab.id);
-    const iv = setInterval(() => storage.syncNativeBlockedDelta(activeTab.id), 2000);
+    const iv = setInterval(() => storage.syncNativeBlockedDelta(activeTab.id), 4000);
     return () => clearInterval(iv);
-  }, [isActive, activeTab?.id, activeTab?.url, storage.syncNativeBlockedDelta]);
+  }, [effectivelyActive, activeTab?.id, activeTab?.url, storage.syncNativeBlockedDelta]);
 
   const folderTabs = useMemo(() => {
     const names = new Set<string>(['All']);
@@ -187,6 +221,39 @@ export const BrowserScreen = React.memo(function BrowserScreen({
   }, [resolvedActiveId, isNtp]);
   const liveTabIds = useMemo(() => computeLiveTabIds(tabs, resolvedActiveId, recentTabOrder, 3), [tabs, resolvedActiveId, recentTabOrder]);
 
+  // Stable callbacks so React.memo(BrowserTopBar) & React.memo(BrowserBottomBar) skip unrelated re-renders
+  const handleCloseFind = useCallback(() => setFindOpen(false), []);
+  const handleOpenShields = useCallback(() => setShieldsOpen(true), []);
+  const handleOpenSiteInfo = useCallback(() => setSiteInfoOpen(true), []);
+  const handleOpenTabsModal = useCallback(() => setTabsModalOpen(true), []);
+  const handleOpenMenuModal = useCallback(() => setMenuOpen(true), []);
+  const handleStopOrReload = useCallback(() => {
+    const cur = activeTabRef.current;
+    if (!cur) return;
+    if (cur.loading) {
+      webViewRefs.current[cur.id]?.stopLoading();
+      updateTab(cur.id, { loading: false });
+    } else {
+      lastIntentionalNavRef.current = Date.now();
+      webViewRefs.current[cur.id]?.reload();
+    }
+  }, [updateTab]);
+  const handleGoBack = useCallback(() => {
+    const cur = activeTabRef.current;
+    if (cur?.canGoBack) webViewRefs.current[cur.id]?.goBack();
+  }, []);
+  const handleGoForward = useCallback(() => {
+    const cur = activeTabRef.current;
+    if (cur?.canGoForward) webViewRefs.current[cur.id]?.goForward();
+  }, []);
+  const handleGoHome = useCallback(() => {
+    const cur = activeTabRef.current;
+    if (cur) nav.navigateTab(cur.id, NEWTAB_URL);
+  }, [nav.navigateTab]);
+  const handleQuickNewTab = useCallback(() => {
+    nav.openNewTab(NEWTAB_URL, Boolean(activeTabRef.current?.isPrivate));
+  }, [nav.openNewTab]);
+
   return (
     <View style={styles.root}>
       <BrowserTopBar
@@ -195,17 +262,10 @@ export const BrowserScreen = React.memo(function BrowserScreen({
         omniboxText={omniboxText} setOmniboxText={setOmniboxText} quickSearchSiteHost={quickSearchSiteHost}
         setQuickSearchSiteHost={setQuickSearchSiteHost} browserPrefs={storage.browserPrefs} speedDials={storage.speedDials}
         bookmarks={storage.bookmarks} history={storage.history}
-        findOpen={findOpen} findQuery={findQuery} setFindQuery={setFindQuery} onCloseFind={() => setFindOpen(false)}
+        findOpen={findOpen} findQuery={findQuery} setFindQuery={setFindQuery} onCloseFind={handleCloseFind}
         onRunFind={nav.runFind} onNavigateTab={nav.navigateTab}
-        onStopOrReload={() => {
-          if (!activeTab) return;
-          if (activeTab.loading) { webViewRefs.current[activeTab.id]?.stopLoading(); updateTab(activeTab.id, { loading: false }); }
-          else {
-            lastIntentionalNavRef.current = Date.now();
-            webViewRefs.current[activeTab.id]?.reload();
-          }
-        }}
-        onOpenShields={() => setShieldsOpen(true)} onOpenSiteInfo={() => setSiteInfoOpen(true)}
+        onStopOrReload={handleStopOrReload}
+        onOpenShields={handleOpenShields} onOpenSiteInfo={handleOpenSiteInfo}
         onToggleDesktopMode={nav.toggleDesktopMode} onUpdatePrefs={nav.updatePrefs}
       />
 
@@ -240,7 +300,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
               updateTab={updateTab} setSniffedByTab={setSniffedByTab} syncNativeBlockedDelta={storage.syncNativeBlockedDelta}
               pushHistory={storage.pushHistory} incrementBlocked={storage.incrementBlocked}
               showBlockedRedirectBanner={nav.showBlockedRedirectBanner}
-              onGoHome={() => nav.navigateTab(tab.id, NEWTAB_URL)}
+              onNavigateTab={nav.navigateTab}
               onStartDownload={onStartDownload}
               onNotify={onNotify} onWebViewMessage={media.handleWebViewMessage}
             />
@@ -268,7 +328,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
               const t = blockedRedirect.url;
               setBlockedRedirect(null);
               allowOnceUrlRef.current = { url: t, expiresAt: Date.now() + 6000 };
-              nav.openNewTab(t, Boolean(activeTab?.isPrivate));
+              nav.openNewTab(t, Boolean(activeTab?.isPrivate), { background: true });
             }}
             onAllow={() => {
               const t = blockedRedirect.url;
@@ -278,6 +338,36 @@ export const BrowserScreen = React.memo(function BrowserScreen({
             }}
             onDismiss={() => setBlockedRedirect(null)}
           />
+        )}
+
+        {bgTabNotice && !blockedRedirect && (
+          <View
+            style={[
+              bStyles.bgTabToast,
+              media.rankedSniffed.length > 0 && { right: 68 },
+            ]}
+          >
+            <View style={bStyles.bgTabToastLeft}>
+              <Layers size={14} color={bgTabNotice.isPrivate ? '#c084fc' : '#2dd4bf'} />
+              <Text style={bStyles.bgTabToastText} numberOfLines={1}>
+                Opened in background · {bgTabNotice.host}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                const targetId = bgTabNotice.tabId;
+                setBgTabNotice(null);
+                if (bgTabTimerRef.current) clearTimeout(bgTabTimerRef.current);
+                lastIntentionalNavRef.current = Date.now();
+                setActiveTabId(targetId);
+              }}
+              style={bStyles.bgTabSwitchBtn}
+              activeOpacity={0.82}
+            >
+              <Text style={bStyles.bgTabSwitchText}>Switch</Text>
+              <ArrowUpRight size={12} color="#ffffff" />
+            </TouchableOpacity>
+          </View>
         )}
 
         {media.rankedSniffed.length > 0 && (
@@ -302,12 +392,12 @@ export const BrowserScreen = React.memo(function BrowserScreen({
       {(!bottomBarHidden || isNtp) && (
         <BrowserBottomBar
           activeTab={activeTab} tabCount={tabs.length}
-          onGoBack={() => { if (activeTab?.canGoBack) webViewRefs.current[activeTab.id]?.goBack(); }}
-          onGoForward={() => webViewRefs.current[activeTab?.id || '']?.goForward()}
-          onGoHome={() => activeTab && nav.navigateTab(activeTab.id, NEWTAB_URL)}
-          onOpenTabs={() => setTabsModalOpen(true)}
-          onQuickNewTab={() => nav.openNewTab(NEWTAB_URL, Boolean(activeTab?.isPrivate))}
-          onOpenMenu={() => setMenuOpen(true)}
+          onGoBack={handleGoBack}
+          onGoForward={handleGoForward}
+          onGoHome={handleGoHome}
+          onOpenTabs={handleOpenTabsModal}
+          onQuickNewTab={handleQuickNewTab}
+          onOpenMenu={handleOpenMenuModal}
         />
       )}
 

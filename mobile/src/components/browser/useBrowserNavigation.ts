@@ -56,6 +56,7 @@ interface UseBrowserNavigationParams {
   setBrowserPrefs: React.Dispatch<React.SetStateAction<BrowserPrefs>>;
   setSpeedDials: React.Dispatch<React.SetStateAction<SpeedDialItem[]>>;
   setBlockedRedirect: (v: { url: string; host: string } | null) => void;
+  onBackgroundTabOpened?: (tab: BrowserTab) => void;
   syncScreenAwake: () => void;
   onNotify: (msg: string) => void;
 }
@@ -126,16 +127,21 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
     if (targetTabId) p.navigateTabRef.current(targetTabId, p.externalNavRequest.url);
   }, [p.externalNavRequest]);
 
-  const openNewTab = useCallback((url: string = NEWTAB_URL, isPrivate = false) => {
+  const openNewTab = useCallback((url: string = NEWTAB_URL, isPrivate = false, opts?: { background?: boolean }) => {
     Haptics.selectionAsync().catch(() => {});
     const nt = makeBrowserTab(url, isPrivate);
     p.setTabs((prev) => [...prev, nt]);
+    if (opts?.background && !isNewTabUrl(url)) {
+      p.setBlockedRedirect(null);
+      p.onBackgroundTabOpened?.(nt);
+      return;
+    }
     p.setActiveTabId(nt.id);
     p.setBottomBarHidden(false);
     p.setBlockedRedirect(null);
     p.setTabsModalOpen(false);
     p.setMenuOpen(false);
-  }, []);
+  }, [p.onBackgroundTabOpened]);
 
   const closeAllTabs = useCallback(() => {
     Object.values(p.webViewRefs.current).forEach((wv) => {

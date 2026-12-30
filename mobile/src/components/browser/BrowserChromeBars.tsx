@@ -49,7 +49,7 @@ interface BrowserTopBarProps {
   onUpdatePrefs: (patch: Partial<BrowserPrefs>) => void;
 }
 
-export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
+export const BrowserTopBar: React.FC<BrowserTopBarProps> = React.memo(({
   activeTab,
   isNtp,
   isHttps,
@@ -174,7 +174,7 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
         accessibilityLabel="Ad Shield"
       >
         {activeTab?.adblockEnabled ? (
-          <Shield size={18} color="#38bdf8" fill="rgba(56,189,248,0.22)" />
+          <Shield size={18} color="#2dd4bf" fill="rgba(45,212,191,0.2)" />
         ) : (
           <ShieldOff size={18} color="#71717a" />
         )}
@@ -290,4 +290,4 @@ export const BrowserTopBar: React.FC<BrowserTopBarProps> = ({
       </View>
     )}
   </>
-);
+));

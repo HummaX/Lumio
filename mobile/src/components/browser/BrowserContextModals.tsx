@@ -5,8 +5,8 @@ import {
   Cloud,
   EyeOff,
   Globe,
+  Layers,
   Lock,
-  Plus,
   Share2,
   Trash2,
   X,
@@ -26,7 +26,7 @@ interface BrowserContextModalsProps {
   onCloseSiteInfo: () => void;
   longPressLink: LongPressTarget | null;
   onCloseLongPressLink: () => void;
-  onOpenNewTab: (url?: string, isPrivate?: boolean) => void;
+  onOpenNewTab: (url?: string, isPrivate?: boolean, opts?: { background?: boolean }) => void;
   onClearSiteData: () => void;
   onNotify: (msg: string) => void;
 }
@@ -113,11 +113,14 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                       onPress={() => {
                         const u = longPressLink.url || '';
                         onCloseLongPressLink();
-                        onOpenNewTab(u, false);
+                        onOpenNewTab(u, false, { background: true });
                       }}
                     >
-                      <Plus size={18} color="#e4e4e7" />
-                      <Text style={mStyles.menuRowText}>Open in new tab</Text>
+                      <Layers size={18} color="#2dd4bf" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={mStyles.menuRowText}>Open in new tab</Text>
+                        <Text style={{ color: '#71717a', fontSize: 10.5 }}>Opens quietly in background</Text>
+                      </View>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -125,11 +128,14 @@ export const BrowserContextModals: React.FC<BrowserContextModalsProps> = ({
                       onPress={() => {
                         const u = longPressLink.url || '';
                         onCloseLongPressLink();
-                        onOpenNewTab(u, true);
+                        onOpenNewTab(u, true, { background: true });
                       }}
                     >
                       <EyeOff size={18} color="#c084fc" />
-                      <Text style={mStyles.menuRowText}>Open in private tab</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={mStyles.menuRowText}>Open in private tab</Text>
+                        <Text style={{ color: '#71717a', fontSize: 10.5 }}>Private background tab</Text>
+                      </View>
                     </TouchableOpacity>
 
                     <TouchableOpacity

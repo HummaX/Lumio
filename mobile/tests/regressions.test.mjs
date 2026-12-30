@@ -459,3 +459,38 @@ test('Regression: RG section enforces AbortController timeouts, feed LRU cache, 
   const feedHelpers = readMobileFile('src/components/rg/rgFeedHelpers.ts');
   assert.match(feedHelpers, /MAX_FOLLOWED_CREATORS = 12/, 'Following feed must load up to 12 followed creators in batches');
 });
+
+test('Regression: Browser opens new link tabs in background, preloads silently, throttles progress & memoizes chrome bars', () => {
+  const navSrc = readMobileFile('src/components/browser/useBrowserNavigation.ts');
+  assert.match(navSrc, /opts\?: \{ background\?: boolean \}/, 'openNewTab must accept opts.background');
+  assert.match(navSrc, /if \(opts\?\.background && !isNewTabUrl\(url\)\)[\s\S]*?onBackgroundTabOpened\?\.\(nt\);\s*return;/, 'background openNewTab must not switch activeTabId');
+
+  const ctxModals = readMobileFile('src/components/browser/BrowserContextModals.tsx');
+  assert.match(ctxModals, /onOpenNewTab\(u, false, \{ background: true \}\)/, 'Long-press Open in new tab must open in background');
+  assert.match(ctxModals, /onOpenNewTab\(u, true, \{ background: true \}\)/, 'Long-press Open in private tab must open in background');
+
+  const mediaActions = readMobileFile('src/components/browser/useBrowserMediaActions.ts');
+  assert.match(mediaActions, /OPEN_TAB[\s\S]*?openNewTab\(targetUrl, Boolean\(curTab\?\.isPrivate\), \{ background: true \}\)/, 'Web OPEN_TAB bridge message must open in background');
+
+  const screenSrc = readMobileFile('src/screens/BrowserScreen.tsx');
+  assert.match(screenSrc, /if \(!changed\) return prev;/, 'updateTab must guard against duplicate patches with shallow equality');
+  assert.match(screenSrc, /nav\.openNewTab\(t, Boolean\(activeTab\?\.isPrivate\), \{ background: true \}\)/, 'BlockedRedirectToast Bg Tab action must open in background');
+  assert.match(screenSrc, /Opened in background · \{bgTabNotice\.host\}/, 'BrowserScreen must render background-tab confirmation toast with Switch button');
+  assert.match(screenSrc, /setRecentTabOrder\(\(prev\) =>/, 'Opening a background tab must promote it into recentTabOrder so it preloads silently');
+  assert.doesNotMatch(screenSrc, /onGoHome=\{\(\) => nav\.navigateTab/, 'BrowserWebTabView must receive stable onNavigateTab instead of inline arrow');
+  assert.match(screenSrc, /const handleStopOrReload = useCallback/, 'BrowserScreen must memoize BrowserTopBar callbacks');
+  assert.match(screenSrc, /const handleGoBack = useCallback/, 'BrowserScreen must memoize BrowserBottomBar callbacks');
+
+  const webTab = readMobileFile('src/components/browser/BrowserWebTabView.tsx');
+  assert.match(webTab, /Math\.abs\(next - lastProgressRef\.current\) < 0\.08/, 'BrowserWebTabView must throttle onLoadProgress updates');
+  assert.match(webTab, /mediaPlaybackRequiresUserAction=\{!isCurrent\}/, 'Background WebViews must require user gesture for media playback');
+  assert.match(webTab, /androidLayerType="hardware"/, 'WebView must enable Android hardware acceleration');
+  assert.match(webTab, /cacheEnabled/, 'WebView must enable HTTP disk/memory caching');
+
+  const topBar = readMobileFile('src/components/browser/BrowserChromeBars.tsx');
+  assert.match(topBar, /export const BrowserTopBar:[\s\S]*?React\.memo\(/, 'BrowserTopBar must be wrapped in React.memo');
+
+  const bottomBar = readMobileFile('src/components/browser/BrowserBottomBar.tsx');
+  assert.match(bottomBar, /export const BrowserBottomBar:[\s\S]*?React\.memo\(/, 'BrowserBottomBar must be wrapped in React.memo');
+  assert.match(bottomBar, /Animated\.spring\(badgeScale/, 'BrowserBottomBar tab counter must animate on background tab open');
+});

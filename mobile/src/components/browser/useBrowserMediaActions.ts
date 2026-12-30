@@ -33,7 +33,7 @@ interface UseBrowserMediaActionsParams {
   incrementBlocked: (tabId: string, delta?: number) => void;
   showBlockedRedirectBanner: (url: string) => void;
   syncScreenAwake: () => void;
-  openNewTab: (url?: string, isPrivate?: boolean) => void;
+  openNewTab: (url?: string, isPrivate?: boolean, opts?: { background?: boolean }) => void;
   onLinkLongPress?: (info: LongPressTarget) => void;
 }
 
@@ -313,7 +313,7 @@ export function useBrowserMediaActions({
           const now = Date.now();
           if (now - lastOpenTabAtRef.current < 1200) return;
           lastOpenTabAtRef.current = now;
-          return openNewTab(targetUrl, Boolean(curTab?.isPrivate));
+          return openNewTab(targetUrl, Boolean(curTab?.isPrivate), { background: true });
         }
         if (msg.type === 'MEDIA_FOUND' && typeof msg.url === 'string') {
           const mediaUrl = msg.url.trim();

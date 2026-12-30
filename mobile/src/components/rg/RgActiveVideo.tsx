@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -11,7 +11,7 @@ import {
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
 import { VideoView } from 'expo-video';
-import { Heart, Play, RotateCw, Shuffle } from 'lucide-react-native';
+import { FastForward, Heart, Play, RotateCw, Shuffle } from 'lucide-react-native';
 import { formatDuration } from '../../utils/format';
 import { PlayerSeekBar } from '../PlayerSeekBar';
 import { rgFeedStyles as styles } from './rgFeedStyles';
@@ -49,6 +49,9 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
     player,
     userPaused,
     setUserPaused,
+    isFastForward,
+    setFastForward,
+    isCachedLocal,
     isBuffering,
     hasStarted,
     playbackError,
@@ -71,6 +74,7 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
   const heartOpacity = useRef(new Animated.Value(0)).current;
   const lastTapAtRef = useRef(0);
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressActiveRef = useRef(false);
 
   useEffect(() => () => {
     if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
@@ -97,6 +101,10 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
   }, [heartScale, heartOpacity]);
 
   const handleSurfaceTap = useCallback(() => {
+    if (longPressActiveRef.current) {
+      longPressActiveRef.current = false;
+      return;
+    }
     const now = Date.now();
     if (now - lastTapAtRef.current < 260) {
       if (singleTapTimerRef.current) {
@@ -116,7 +124,27 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
     }, 220);
   }, [triggerHeartPop, onDoubleTapLike, setUserPaused]);
 
-  const posterHeaders = posterUrl && !posterUrl.startsWith('file://') ? headersForRgMediaUrl(posterUrl) : undefined;
+  const handleLongPress = useCallback(() => {
+    if (singleTapTimerRef.current) {
+      clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = null;
+    }
+    longPressActiveRef.current = true;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setFastForward(true);
+  }, [setFastForward]);
+
+  const handlePressOut = useCallback(() => {
+    if (longPressActiveRef.current) {
+      setFastForward(false);
+    }
+  }, [setFastForward]);
+
+  const posterSource = useMemo(() => {
+    if (!posterUrl) return null;
+    const hdrs = !posterUrl.startsWith('file://') ? headersForRgMediaUrl(posterUrl) : undefined;
+    return hdrs ? { uri: posterUrl, headers: hdrs } : { uri: posterUrl };
+  }, [posterUrl]);
 
   return (
     <View style={StyleSheet.absoluteFill}>
@@ -128,10 +156,10 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
         allowsPictureInPicture={false}
       />
 
-      {(!isActive || !hasStarted || Boolean(playbackError)) && posterUrl ? (
+      {(!isActive || !hasStarted || Boolean(playbackError)) && posterSource ? (
         <View style={StyleSheet.absoluteFill} pointerEvents="none">
           <Image
-            source={posterHeaders ? { uri: posterUrl, headers: posterHeaders } : { uri: posterUrl }}
+            source={posterSource}
             style={StyleSheet.absoluteFill}
             contentFit="contain"
             cachePolicy="memory-disk"
@@ -141,7 +169,20 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
 
       {isActive ? (
         <>
-          <Pressable style={StyleSheet.absoluteFill} onPress={handleSurfaceTap} />
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            delayLongPress={280}
+            onPress={handleSurfaceTap}
+            onLongPress={handleLongPress}
+            onPressOut={handlePressOut}
+          />
+
+          {isFastForward ? (
+            <View style={styles.fastForwardPill} pointerEvents="none">
+              <FastForward size={13} color="#2dd4bf" />
+              <Text style={styles.fastForwardText}>2× Fast</Text>
+            </View>
+          ) : null}
 
           {showHeartPop ? (
             <Animated.View
@@ -151,13 +192,13 @@ export const RgActiveVideo: React.FC<RgActiveVideoProps> = ({
                 { opacity: heartOpacity, transform: [{ scale: heartScale }] },
               ]}
             >
-              <Heart size={92} color="#fb7185" fill="#fb7185" />
+              <Heart size={92} color="#f06a6a" fill="#f06a6a" />
             </Animated.View>
           ) : null}
 
-          {isBuffering && !userPaused && !playbackError ? (
+          {isBuffering && !isCachedLocal && !userPaused && !playbackError ? (
             <View style={styles.centerSpinner} pointerEvents="none">
-              <ActivityIndicator size="large" color="#fb7185" />
+              <ActivityIndicator size="large" color="#f06a6a" />
             </View>
           ) : null}
 

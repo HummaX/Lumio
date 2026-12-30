@@ -3,15 +3,16 @@ import { MIDNIGHT } from '../../theme/palette';
 import { FONTS, TABULAR_NUMS } from '../../theme/typography';
 
 export const RG_ACCENT = {
-  primary: '#fb7185',
-  strong: '#f43f5e',
+  primary: '#f06a6a',
+  strong: '#e1495b',
   soft: '#fecdd3',
   muted: '#fda4af',
-  glass: 'rgba(244, 63, 94, 0.16)',
-  glassStrong: 'rgba(244, 63, 94, 0.26)',
-  border: 'rgba(251, 113, 133, 0.36)',
-  borderStrong: 'rgba(251, 113, 133, 0.58)',
-  ctaText: '#09090b',
+  teal: '#2dd4bf',
+  glass: 'rgba(240, 106, 106, 0.16)',
+  glassStrong: 'rgba(240, 106, 106, 0.28)',
+  border: 'rgba(240, 106, 106, 0.38)',
+  borderStrong: 'rgba(240, 106, 106, 0.62)',
+  ctaText: '#ffffff',
 } as const;
 
 export const rgScreenStyles = StyleSheet.create({

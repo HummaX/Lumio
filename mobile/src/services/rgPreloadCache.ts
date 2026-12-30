@@ -6,8 +6,10 @@ import {
 } from '../utils/rgPreloadQueue';
 
 const CACHE_DIR = FileSystem.cacheDirectory ? `${FileSystem.cacheDirectory}rg_preload/` : '';
-const MAX_CONCURRENT = 3;
+// Cap at 2 concurrent background preloads so the active streaming clip keeps full bandwidth priority
+const MAX_CONCURRENT = 2;
 const MIN_VALID_BYTES = 32 * 1024; // avoid caching small HTML error responses
+const FAILED_URL_COOLDOWN_MS = 30 * 1000;
 
 type CacheReadyListener = (url: string, fileUri: string) => void;
 
@@ -15,6 +17,7 @@ class RgPreloadCache {
   private lru = new RgLruIndex(28, 90 * 1024 * 1024);
   private inFlight = new Map<string, { task: FileSystem.DownloadResumable; partUri: string }>();
   private queue: Array<{ url: string; headers?: Record<string, string> }> = [];
+  private failedUntil = new Map<string, number>();
   private listeners = new Set<CacheReadyListener>();
   private initPromise: Promise<void> | null = null;
   private initialized = false;
@@ -64,10 +67,29 @@ class RgPreloadCache {
     return this.lru.touch(url);
   }
 
+  /** Evict a corrupt or truncated local file so playback falls back cleanly to live network. */
+  evict(url?: string): void {
+    if (!url) return;
+    const uri = this.lru.touch(url);
+    this.lru.remove(url);
+    this.failedUntil.set(url, Date.now() + FAILED_URL_COOLDOWN_MS);
+    if (uri) {
+      FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+    }
+  }
+
   preloadWindow(urls: string[], headers?: Record<string, string>): void {
     if (!CACHE_DIR || !Array.isArray(urls) || urls.length === 0) return;
 
-    const cleanUrls = urls.filter((u) => /^https?:\/\//i.test(u));
+    const now = Date.now();
+    const cleanUrls = urls.filter((u) => {
+      if (!/^https?:\/\//i.test(u)) return false;
+      const blockedUntil = this.failedUntil.get(u);
+      if (blockedUntil && now < blockedUntil) return false;
+      if (blockedUntil) this.failedUntil.delete(u);
+      return true;
+    });
+
     const stale = selectStaleActiveUrls(Array.from(this.inFlight.keys()), cleanUrls);
     for (const staleUrl of stale) {
       const active = this.inFlight.get(staleUrl);
@@ -128,6 +150,7 @@ class RgPreloadCache {
         const status = res && typeof res.status === 'number' ? res.status : 200;
         const ct = String(res?.headers?.['content-type'] || res?.headers?.['Content-Type'] || '').toLowerCase();
         if (status < 200 || status >= 300 || ct.includes('text/html') || !res?.uri) {
+          this.failedUntil.set(url, Date.now() + FAILED_URL_COOLDOWN_MS);
           await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
           return;
         }
@@ -135,6 +158,7 @@ class RgPreloadCache {
         const info = await FileSystem.getInfoAsync(partUri).catch(() => ({ exists: false }));
         const size = info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
         if (!info.exists || size < MIN_VALID_BYTES) {
+          this.failedUntil.set(url, Date.now() + FAILED_URL_COOLDOWN_MS);
           await FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
           return;
         }
@@ -160,6 +184,7 @@ class RgPreloadCache {
         if (this.inFlight.get(url) === entry) {
           this.inFlight.delete(url);
         }
+        this.failedUntil.set(url, Date.now() + FAILED_URL_COOLDOWN_MS);
         FileSystem.deleteAsync(partUri, { idempotent: true }).catch(() => {});
       })
       .finally(() => {
@@ -170,6 +195,7 @@ class RgPreloadCache {
   async clearAll(): Promise<void> {
     this.cancelPending();
     this.lru.clear();
+    this.failedUntil.clear();
     if (!CACHE_DIR) return;
     await FileSystem.deleteAsync(CACHE_DIR, { idempotent: true }).catch(() => {});
     this.initialized = false;

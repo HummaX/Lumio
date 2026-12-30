@@ -423,3 +423,39 @@ test('Regression: Native Mobile Roadmap & API Docs modal is wired cleanly and ze
   const seedMatches = webData.match(/\['rm-q[1-4]-m\d+-\d+'/g) || [];
   assert.ok(seedMatches.length >= 140, `Expected at least 140 seeded roadmap items, found ${seedMatches.length}`);
 });
+
+test('Regression: RG section enforces AbortController timeouts, feed LRU cache, corrupt-file eviction, stable slide callbacks, back-swipe mount & hold-to-2x speed', () => {
+  const redgifsSvc = readMobileFile('src/services/redgifs.ts');
+  assert.match(redgifsSvc, /AbortController/, 'redgifs.ts must support AbortController cancellation & timeouts');
+  assert.match(redgifsSvc, /peekCachedRgFeed/, 'redgifs.ts must provide bounded LRU feed caching');
+  assert.match(redgifsSvc, /inflightFeedRequests/, 'redgifs.ts must coalesce identical concurrent GET feed calls');
+
+  const preloadSvc = readMobileFile('src/services/rgPreloadCache.ts');
+  assert.match(preloadSvc, /const MAX_CONCURRENT = 2;/, 'rgPreloadCache must cap concurrent downloads to 2 to protect active stream');
+  assert.match(preloadSvc, /evict\(url\?: string\)/, 'rgPreloadCache must expose evict() for corrupt local cache files');
+  assert.match(preloadSvc, /failedUntil/, 'rgPreloadCache must apply cooldown to failing CDN URLs');
+
+  const feedActions = readMobileFile('src/components/rg/useRgFeedActions.ts');
+  assert.match(feedActions, /favoriteIdsRef\.current/, 'useRgFeedActions must read favoriteIds via ref for stable RgSlide callbacks');
+  assert.match(feedActions, /followedRef\.current/, 'useRgFeedActions must read followedCreators via ref for stable RgSlide callbacks');
+
+  const feedModal = readMobileFile('src/components/RgFeedModal.tsx');
+  assert.match(feedModal, /Math\.abs\(index - activeIndex\) <= 1/, 'RgFeedModal must keep prev+active+next slides mounted for instant back-swipe');
+  assert.match(feedModal, /const renderSlide = useCallback/, 'RgFeedModal must memoize renderSlide');
+
+  const activePlayer = readMobileFile('src/components/rg/useRgActivePlayer.ts');
+  assert.match(activePlayer, /rgPreloadCache\.evict\(streamUrlRef\.current\)/, 'useRgActivePlayer must evict corrupt local file:// cache and retry network');
+  assert.match(activePlayer, /player\.playbackRate = active \? 2\.0 : 1\.0/, 'useRgActivePlayer must support 2x fast-forward playbackRate');
+
+  const activeVideo = readMobileFile('src/components/rg/RgActiveVideo.tsx');
+  assert.match(activeVideo, /onLongPress=\{handleLongPress\}/, 'RgActiveVideo must wire hold-to-2x long press');
+  assert.match(activeVideo, /2× Fast/, 'RgActiveVideo must render 2x Fast speed indicator pill');
+
+  const rgScreen = readMobileFile('src/screens/RGScreen.tsx');
+  assert.match(rgScreen, /const renderGridItem = useCallback/, 'RGScreen must memoize renderGridItem');
+  assert.match(rgScreen, /getItemLayout=\{getGridItemLayout\}/, 'RGScreen must provide getItemLayout for 120Hz grid scrolling');
+  assert.match(rgScreen, /handleStartLounge[\s\S]*?handleOpenFeedIndex\(0/, 'RGScreen Lounge launch must pre-warm rgPreloadCache');
+
+  const feedHelpers = readMobileFile('src/components/rg/rgFeedHelpers.ts');
+  assert.match(feedHelpers, /MAX_FOLLOWED_CREATORS = 12/, 'Following feed must load up to 12 followed creators in batches');
+});

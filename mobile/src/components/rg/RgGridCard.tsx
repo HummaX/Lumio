@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { Image } from 'expo-image';
 import * as Haptics from 'expo-haptics';
@@ -8,12 +8,28 @@ import { formatCompactCount, getRgMediaHeaders, RgGifItem } from '../../utils/re
 import { LinearFade } from '../ui/LinearFade';
 import { RG_ACCENT, rgScreenStyles as styles } from './rgScreenStyles';
 
-const TOP_SCRIM_COLORS = ['rgba(9, 10, 11, 0.56)', 'rgba(9, 10, 11, 0)'] as const;
+const TOP_SCRIM_COLORS = ['rgba(9, 10, 14, 0.52)', 'rgba(9, 10, 14, 0)'] as const;
 const TOP_SCRIM_STYLE = { bottom: '68%' } as const;
-const BOTTOM_SCRIM_COLORS = ['rgba(9, 10, 11, 0)', 'rgba(9, 10, 11, 0.62)', 'rgba(9, 10, 11, 0.94)'] as const;
+const BOTTOM_SCRIM_COLORS = ['rgba(9, 10, 14, 0)', 'rgba(9, 10, 14, 0.62)', 'rgba(9, 10, 14, 0.94)'] as const;
 const BOTTOM_SCRIM_STYLE = { top: '42%' } as const;
-const COMPACT_BOTTOM_SCRIM = ['rgba(9, 10, 11, 0)', 'rgba(9, 10, 11, 0.86)'] as const;
+const COMPACT_BOTTOM_SCRIM = ['rgba(9, 10, 14, 0)', 'rgba(9, 10, 14, 0.88)'] as const;
 const COMPACT_BOTTOM_STYLE = { top: '56%' } as const;
+
+const CREATOR_DOT_PALETTE = [
+  { bg: 'rgba(240, 106, 106, 0.28)', border: 'rgba(240, 106, 106, 0.55)', text: '#fecdd3' },
+  { bg: 'rgba(45, 212, 191, 0.24)', border: 'rgba(45, 212, 191, 0.5)', text: '#99f6e4' },
+  { bg: 'rgba(167, 139, 250, 0.26)', border: 'rgba(167, 139, 250, 0.5)', text: '#ddd6fe' },
+  { bg: 'rgba(56, 189, 248, 0.24)', border: 'rgba(56, 189, 248, 0.5)', text: '#bae6fd' },
+  { bg: 'rgba(251, 191, 36, 0.22)', border: 'rgba(251, 191, 36, 0.48)', text: '#fde68a' },
+] as const;
+
+function creatorTint(handle: string) {
+  let hash = 0;
+  for (let i = 0; i < handle.length; i += 1) {
+    hash = (hash * 31 + handle.charCodeAt(i)) | 0;
+  }
+  return CREATOR_DOT_PALETTE[Math.abs(hash) % CREATOR_DOT_PALETTE.length];
+}
 
 interface RgGridCardProps {
   item: RgGifItem;
@@ -40,8 +56,13 @@ export const RgGridCard = React.memo<RgGridCardProps>(
     onSelectCreator,
   }) => {
     const poster = item.posterUrl || item.thumbnailUrl;
+    const posterSource = useMemo(
+      () => (poster ? { uri: poster, headers: getRgMediaHeaders() } : null),
+      [poster]
+    );
     const durationText = formatDuration(item.duration) || '0:05';
     const initialChar = (item.userName || 'R').charAt(0).toUpperCase();
+    const dotTint = useMemo(() => creatorTint(item.userName || 'rg'), [item.userName]);
 
     return (
       <TouchableOpacity
@@ -54,13 +75,14 @@ export const RgGridCard = React.memo<RgGridCardProps>(
           { width: cardWidth, height: posterHeight },
         ]}
       >
-        {poster ? (
+        {posterSource ? (
           <Image
-            source={{ uri: poster, headers: getRgMediaHeaders() }}
+            source={posterSource}
             style={styles.posterImg}
             contentFit="cover"
             cachePolicy="memory-disk"
-            transition={150}
+            recyclingKey={item.id}
+            transition={120}
           />
         ) : (
           <View style={styles.posterFallback}>
@@ -100,7 +122,7 @@ export const RgGridCard = React.memo<RgGridCardProps>(
                 ) : null}
                 {item.hasAudio ? (
                   <View style={styles.audioBadge}>
-                    <Volume2 size={10.5} color="#f8fafc" />
+                    <Volume2 size={10.5} color="#2dd4bf" />
                   </View>
                 ) : null}
               </View>
@@ -131,8 +153,15 @@ export const RgGridCard = React.memo<RgGridCardProps>(
                 style={styles.cardCreatorHit}
                 hitSlop={4}
               >
-                <View style={styles.cardCreatorDot}>
-                  <Text style={styles.cardCreatorDotText}>{initialChar}</Text>
+                <View
+                  style={[
+                    styles.cardCreatorDot,
+                    { backgroundColor: dotTint.bg, borderColor: dotTint.border },
+                  ]}
+                >
+                  <Text style={[styles.cardCreatorDotText, { color: dotTint.text }]}>
+                    {initialChar}
+                  </Text>
                 </View>
                 <Text numberOfLines={1} style={styles.cardCreator}>
                   @{item.userName}

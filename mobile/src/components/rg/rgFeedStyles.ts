@@ -45,6 +45,27 @@ export const rgFeedStyles = StyleSheet.create({
     fontSize: 13,
     fontFamily: FONTS.bold,
   },
+  fastForwardPill: {
+    position: 'absolute',
+    top: 96,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(11, 13, 17, 0.86)',
+    borderWidth: 1,
+    borderColor: 'rgba(45, 212, 191, 0.48)',
+  },
+  fastForwardText: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontFamily: FONTS.extrabold,
+    letterSpacing: 0.3,
+    ...TABULAR_NUMS,
+  },
 
   /* ── Top Cinematic HUD ────────────────────────────────────────────────── */
   topOverlay: {

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { RgGifItem } from '../../utils/redgifsParser';
 import { headersForRgMediaUrl } from './useRgActivePlayer';
 
@@ -17,6 +17,11 @@ interface UseRgFeedActionsArgs {
   onOpenFullPlayer: (item: RgGifItem, quality: 'hd' | 'sd') => void;
 }
 
+/**
+ * Action callbacks for RgFeedModal.
+ * Uses refs for favoriteIds/followedCreators/quality so every RgSlide keeps
+ * stable handler references and React.memo never invalidates across slides on heart/follow taps.
+ */
 export function useRgFeedActions({
   favoriteIds,
   followedCreators,
@@ -36,7 +41,15 @@ export function useRgFeedActions({
   const [savingId, setSavingId] = useState<string | null>(null);
   const [savedIds, setSavedIds] = useState<Record<string, boolean>>({});
 
+  const favoriteIdsRef = useRef(favoriteIds);
+  favoriteIdsRef.current = favoriteIds;
+  const followedRef = useRef(followedCreators);
+  followedRef.current = followedCreators;
+  const qualityRef = useRef(quality);
+  qualityRef.current = quality;
+
   const handleToggleMute = useCallback(() => setMuted((m) => !m), []);
+
   const handleToggleQuality = useCallback(() => {
     setQuality((q) => {
       const next = q === 'hd' ? 'sd' : 'hd';
@@ -45,50 +58,72 @@ export function useRgFeedActions({
     });
   }, [flashNotice]);
 
-  const handleDoubleTapLikeItem = useCallback((item: RgGifItem) => {
-    if (!favoriteIds[item.id]) onToggleFavorite(item);
-  }, [favoriteIds, onToggleFavorite]);
+  const handleDoubleTapLikeItem = useCallback(
+    (item: RgGifItem) => {
+      if (!favoriteIdsRef.current[item.id]) onToggleFavorite(item);
+    },
+    [onToggleFavorite]
+  );
 
-  const handleToggleFollowName = useCallback((userName: string) => {
-    onToggleFollowCreator?.(userName);
-    const nowFollowed = !followedCreators[(userName || '').toLowerCase()];
-    flashNotice(nowFollowed ? `Following @${userName}` : `Unfollowed @${userName}`);
-  }, [onToggleFollowCreator, followedCreators, flashNotice]);
+  const handleToggleFollowName = useCallback(
+    (userName: string) => {
+      onToggleFollowCreator?.(userName);
+      const nowFollowed = !followedRef.current[(userName || '').toLowerCase()];
+      flashNotice(nowFollowed ? `Following @${userName}` : `Unfollowed @${userName}`);
+    },
+    [onToggleFollowCreator, flashNotice]
+  );
 
-  const handleSelectCreatorName = useCallback((userName: string) => {
-    onClose();
-    onSelectCreator(userName);
-  }, [onClose, onSelectCreator]);
+  const handleSelectCreatorName = useCallback(
+    (userName: string) => {
+      onClose();
+      onSelectCreator(userName);
+    },
+    [onClose, onSelectCreator]
+  );
 
-  const handleSelectTagAndClose = useCallback((tag: string) => {
-    onClose();
-    onSelectTag(tag);
-  }, [onClose, onSelectTag]);
+  const handleSelectTagAndClose = useCallback(
+    (tag: string) => {
+      onClose();
+      onSelectTag(tag);
+    },
+    [onClose, onSelectTag]
+  );
 
-  const handleDownloadItem = useCallback((item: RgGifItem) => {
-    const dlUrl = quality === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
-    onSaveLinkToDb?.(item);
-    onStartDownload(dlUrl, `${item.userName}_${item.id}.mp4`, headersForRgMediaUrl(dlUrl));
-    flashNotice('Saved link & added to Downloads');
-  }, [quality, onSaveLinkToDb, onStartDownload, flashNotice]);
-
-  const handleSaveCloudItem = useCallback(async (item: RgGifItem) => {
-    setSavingId(item.id);
-    try {
+  const handleDownloadItem = useCallback(
+    (item: RgGifItem) => {
+      const q = qualityRef.current;
+      const dlUrl = q === 'hd' ? item.hdUrl || item.sdUrl : item.sdUrl || item.hdUrl;
       onSaveLinkToDb?.(item);
-      await onSaveToCloud(item);
-      setSavedIds((prev) => ({ ...prev, [item.id]: true }));
-      flashNotice('Saved to Cloud Library');
-    } catch {
-      flashNotice('Cloud save failed');
-    } finally {
-      setSavingId(null);
-    }
-  }, [onSaveLinkToDb, onSaveToCloud, flashNotice]);
+      onStartDownload(dlUrl, `${item.userName}_${item.id}.mp4`, headersForRgMediaUrl(dlUrl));
+      flashNotice('Saved link & added to Downloads');
+    },
+    [onSaveLinkToDb, onStartDownload, flashNotice]
+  );
 
-  const handleOpenFullItem = useCallback((item: RgGifItem) => {
-    onOpenFullPlayer(item, quality);
-  }, [onOpenFullPlayer, quality]);
+  const handleSaveCloudItem = useCallback(
+    async (item: RgGifItem) => {
+      setSavingId(item.id);
+      try {
+        onSaveLinkToDb?.(item);
+        await onSaveToCloud(item);
+        setSavedIds((prev) => ({ ...prev, [item.id]: true }));
+        flashNotice('Saved to Private Vault');
+      } catch {
+        flashNotice('Vault save failed');
+      } finally {
+        setSavingId(null);
+      }
+    },
+    [onSaveLinkToDb, onSaveToCloud, flashNotice]
+  );
+
+  const handleOpenFullItem = useCallback(
+    (item: RgGifItem) => {
+      onOpenFullPlayer(item, qualityRef.current);
+    },
+    [onOpenFullPlayer]
+  );
 
   return {
     muted,

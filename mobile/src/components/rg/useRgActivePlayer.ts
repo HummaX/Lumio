@@ -29,7 +29,8 @@ export function useRgActivePlayer({
 }: UseRgActivePlayerArgs) {
   const [activeUrl, setActiveUrl] = useState(() => rgPreloadCache.getCachedUri(streamUrl) || streamUrl);
   const [userPaused, setUserPaused] = useState(false);
-  const [isBuffering, setIsBuffering] = useState(true);
+  const [isFastForward, setIsFastForward] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(() => !rgPreloadCache.getCachedUri(streamUrl));
   const [hasStarted, setHasStarted] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
@@ -57,10 +58,14 @@ export function useRgActivePlayer({
   userPausedRef.current = userPaused;
   const hasStartedRef = useRef(false);
   hasStartedRef.current = hasStarted;
+  const isBufferingRef = useRef(isBuffering);
+  isBufferingRef.current = isBuffering;
   const playbackErrorRef = useRef<string | null>(null);
   playbackErrorRef.current = playbackError;
   const activeUrlRef = useRef(activeUrl);
   activeUrlRef.current = activeUrl;
+  const streamUrlRef = useRef(streamUrl);
+  streamUrlRef.current = streamUrl;
   const fallbackUrlRef = useRef(fallbackUrl);
   fallbackUrlRef.current = fallbackUrl;
   const currentTimeRef = useRef(0);
@@ -87,11 +92,11 @@ export function useRgActivePlayer({
     setIsBuffering(!cached && !userPausedRef.current);
   }, [streamUrl]);
 
-  // Upgrade pre-mounted inactive slides silently to local file:// the instant preload finishes
+  // Upgrade any unstarted slide (inactive OR still-buffering active) straight to local file:// the moment preload completes
   useEffect(() => {
     if (!streamUrl || activeUrl.startsWith('file://')) return;
     return rgPreloadCache.onCached((url, fileUri) => {
-      if (url === streamUrl && !isActiveRef.current && !hasStartedRef.current) {
+      if (url === streamUrl && !hasStartedRef.current) {
         setActiveUrl(fileUri);
         setIsBuffering(false);
       }
@@ -112,7 +117,7 @@ export function useRgActivePlayer({
     try {
       p.bufferOptions = {
         preferredForwardBufferDuration: isActiveRef.current ? 8 : 3,
-        minBufferForPlayback: 0.15,
+        minBufferForPlayback: 0.12,
         maxBufferBytes: 8 * 1024 * 1024,
         prioritizeTimeOverSizeThreshold: false,
       };
@@ -128,10 +133,14 @@ export function useRgActivePlayer({
     try {
       if (isActive && !wasActive) {
         setUserPaused(false);
+        setIsFastForward(false);
+        player.playbackRate = 1.0;
         player.muted = mutedRef.current;
         player.play();
       } else if (!isActive && wasActive) {
         setUserPaused(false);
+        setIsFastForward(false);
+        player.playbackRate = 1.0;
         player.pause();
         player.muted = true;
         player.currentTime = 0;
@@ -152,11 +161,23 @@ export function useRgActivePlayer({
     } catch {}
   }, [player, isActive, userPaused]);
 
-  // Immediately pause & mute looping RG Reels when the app goes to background or screen locks
+  const setFastForward = useCallback(
+    (active: boolean) => {
+      setIsFastForward(active);
+      try {
+        player.playbackRate = active ? 2.0 : 1.0;
+      } catch {}
+    },
+    [player]
+  );
+
+  // Immediately pause, reset 2x rate & mute looping RG Reels when backgrounded or locked
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       try {
         if (state !== 'active') {
+          setIsFastForward(false);
+          player.playbackRate = 1.0;
           player.pause();
           player.muted = true;
         } else if (isActiveRef.current && !userPausedRef.current) {
@@ -171,12 +192,12 @@ export function useRgActivePlayer({
   useEffect(() => {
     const s1 = player.addListener('statusChange', (ev) => {
       if (ev.status === 'loading') {
-        if (!activeUrlRef.current.startsWith('file://')) {
+        if (!activeUrlRef.current.startsWith('file://') && !isBufferingRef.current) {
           setIsBuffering(true);
         }
       } else if (ev.status === 'readyToPlay') {
-        setIsBuffering(false);
-        setPlaybackError(null);
+        if (isBufferingRef.current) setIsBuffering(false);
+        if (playbackErrorRef.current) setPlaybackError(null);
         if (player.duration > 0) setDuration(player.duration);
         if (pendingResumeTimeRef.current !== null && pendingResumeTimeRef.current > 0) {
           const target = pendingResumeTimeRef.current;
@@ -196,6 +217,16 @@ export function useRgActivePlayer({
           } catch {}
         }
       } else if (ev.status === 'error') {
+        // If a local cached file failed (truncated/corrupt), evict it and fall back to live network URL first
+        if (activeUrlRef.current.startsWith('file://') && streamUrlRef.current) {
+          rgPreloadCache.evict(streamUrlRef.current);
+          setPlaybackError(null);
+          setIsBuffering(true);
+          setHasStarted(false);
+          setActiveUrl(streamUrlRef.current);
+          return;
+        }
+
         const fb = fallbackUrlRef.current;
         if (fb && fb !== activeUrlRef.current && !triedFallbackRef.current) {
           triedFallbackRef.current = true;
@@ -233,9 +264,9 @@ export function useRgActivePlayer({
     });
     const s2 = player.addListener('playingChange', (ev) => {
       if (ev.isPlaying) {
-        setIsBuffering(false);
-        setHasStarted(true);
-        setPlaybackError(null);
+        if (isBufferingRef.current) setIsBuffering(false);
+        if (!hasStartedRef.current) setHasStarted(true);
+        if (playbackErrorRef.current) setPlaybackError(null);
       }
     });
     const s3 = player.addListener('timeUpdate', (ev) => {
@@ -243,8 +274,8 @@ export function useRgActivePlayer({
       setCurrentTime(t);
       setBufferedTime(Math.max(0, Number(ev.bufferedPosition || 0)));
       if (t > 0.05) {
-        setHasStarted(true);
-        setIsBuffering(false);
+        if (!hasStartedRef.current) setHasStarted(true);
+        if (isBufferingRef.current) setIsBuffering(false);
       }
       if (player.duration > 0) setDuration(player.duration);
     });
@@ -291,17 +322,23 @@ export function useRgActivePlayer({
     } catch {}
   }, [player, streamUrl, videoSource]);
 
-  const seekTo = useCallback((targetSeconds: number) => {
-    try {
-      player.currentTime = targetSeconds;
-      setCurrentTime(targetSeconds);
-    } catch {}
-  }, [player]);
+  const seekTo = useCallback(
+    (targetSeconds: number) => {
+      try {
+        player.currentTime = targetSeconds;
+        setCurrentTime(targetSeconds);
+      } catch {}
+    },
+    [player]
+  );
 
   return {
     player,
     userPaused,
     setUserPaused,
+    isFastForward,
+    setFastForward,
+    isCachedLocal: activeUrl.startsWith('file://'),
     isBuffering,
     hasStarted,
     playbackError,

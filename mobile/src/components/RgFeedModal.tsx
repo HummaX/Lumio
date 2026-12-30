@@ -209,6 +209,72 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
     onFindFullScene?.(googleTarget.url, googleTarget.label);
   }, [onClose, onFindFullScene]);
 
+  const renderSlide = useCallback(
+    ({ item, index }: { item: RgGifItem; index: number }) => (
+      <RgSlide
+        item={item}
+        index={index}
+        totalCount={items.length}
+        slideHeight={containerHeight}
+        topInset={topInset}
+        bottomSafe={bottomSafe}
+        isActive={index === activeIndex}
+        shouldMountVideo={Math.abs(index - activeIndex) <= 1}
+        muted={act.muted}
+        quality={act.quality}
+        isFavorited={Boolean(favoriteIds[item.id])}
+        isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
+        loungeMode={loungeMode}
+        cleanMode={cleanMode}
+        savingCloud={act.savingId === item.id}
+        savedCloud={Boolean(act.savedIds[item.id])}
+        onToggleMute={act.handleToggleMute}
+        onToggleQuality={act.handleToggleQuality}
+        onToggleLounge={handleToggleLounge}
+        onToggleCleanMode={handleToggleCleanMode}
+        onClose={onClose}
+        onToggleFavoriteItem={onToggleFavorite}
+        onDoubleTapLikeItem={act.handleDoubleTapLikeItem}
+        onToggleFollowCreatorName={act.handleToggleFollowName}
+        onOpenFindFullItem={handleOpenFindFullItem}
+        onSelectCreatorName={act.handleSelectCreatorName}
+        onSelectTag={act.handleSelectTagAndClose}
+        onDownloadItem={act.handleDownloadItem}
+        onSaveCloudItem={act.handleSaveCloudItem}
+        onOpenFullItem={act.handleOpenFullItem}
+      />
+    ),
+    [
+      items.length,
+      containerHeight,
+      topInset,
+      bottomSafe,
+      activeIndex,
+      act.muted,
+      act.quality,
+      act.savingId,
+      act.savedIds,
+      act.handleToggleMute,
+      act.handleToggleQuality,
+      act.handleDoubleTapLikeItem,
+      act.handleToggleFollowName,
+      act.handleSelectCreatorName,
+      act.handleSelectTagAndClose,
+      act.handleDownloadItem,
+      act.handleSaveCloudItem,
+      act.handleOpenFullItem,
+      favoriteIds,
+      followedCreators,
+      loungeMode,
+      cleanMode,
+      handleToggleLounge,
+      handleToggleCleanMode,
+      onClose,
+      onToggleFavorite,
+      handleOpenFindFullItem,
+    ]
+  );
+
   useEffect(() => {
     if (visible && items.length === 0) onClose();
   }, [visible, items.length, onClose]);
@@ -299,40 +365,7 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
             onViewableItemsChanged={onViewableItemsChanged}
             viewabilityConfig={viewabilityConfig}
             onMomentumScrollEnd={handleMomentumScrollEnd}
-            renderItem={({ item, index }) => (
-              <RgSlide
-                item={item}
-                index={index}
-                totalCount={items.length}
-                slideHeight={containerHeight}
-                topInset={topInset}
-                bottomSafe={bottomSafe}
-                isActive={index === activeIndex}
-                shouldMountVideo={index === activeIndex || index === activeIndex + 1}
-                muted={act.muted}
-                quality={act.quality}
-                isFavorited={Boolean(favoriteIds[item.id])}
-                isFollowed={Boolean(followedCreators[(item.userName || '').toLowerCase()])}
-                loungeMode={loungeMode}
-                cleanMode={cleanMode}
-                savingCloud={act.savingId === item.id}
-                savedCloud={Boolean(act.savedIds[item.id])}
-                onToggleMute={act.handleToggleMute}
-                onToggleQuality={act.handleToggleQuality}
-                onToggleLounge={handleToggleLounge}
-                onToggleCleanMode={handleToggleCleanMode}
-                onClose={onClose}
-                onToggleFavoriteItem={onToggleFavorite}
-                onDoubleTapLikeItem={act.handleDoubleTapLikeItem}
-                onToggleFollowCreatorName={act.handleToggleFollowName}
-                onOpenFindFullItem={handleOpenFindFullItem}
-                onSelectCreatorName={act.handleSelectCreatorName}
-                onSelectTag={act.handleSelectTagAndClose}
-                onDownloadItem={act.handleDownloadItem}
-                onSaveCloudItem={act.handleSaveCloudItem}
-                onOpenFullItem={act.handleOpenFullItem}
-              />
-            )}
+            renderItem={renderSlide}
           />
         )}
 

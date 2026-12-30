@@ -45,8 +45,10 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
 
   const horizontalPad = columns === 3 ? 24 : 28;
   const colGap = columns === 3 ? 8 : 12;
+  const rowGap = columns === 3 ? 8 : 12;
   const cardWidth = Math.max(96, Math.floor((winWidth - horizontalPad - colGap * (columns - 1)) / columns));
   const posterHeight = Math.round(cardWidth * (columns === 3 ? 1.45 : 1.42));
+  const rowPitch = posterHeight + rowGap;
 
   const [feedOpen, setFeedOpen] = useState(false);
   const [loungeStart, setLoungeStart] = useState(false);
@@ -68,18 +70,26 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
   }, [isActive]);
 
   const handleOpenFeedIndex = useCallback(
-    (idx: number, itemId?: string) => {
+    (idx: number, itemId?: string, lounge = false) => {
       const targets = computePreloadTargets(st.displayedItems, idx, 'sd', 2);
       if (targets.length > 0) {
         rgPreloadCache.preloadWindow(targets, getRgMediaHeaders());
       }
-      setLoungeStart(false);
+      setLoungeStart(lounge);
       setFeedStartIndex(idx);
-      setFeedStartItemId(itemId || null);
+      setFeedStartItemId(itemId || st.displayedItems[idx]?.id || null);
       setFeedOpen(true);
     },
     [st.displayedItems]
   );
+
+  const handleStartLounge = useCallback(() => {
+    handleOpenFeedIndex(0, st.displayedItems[0]?.id, true);
+  }, [handleOpenFeedIndex, st.displayedItems]);
+
+  const handleStartSwipeFeed = useCallback(() => {
+    handleOpenFeedIndex(0, st.displayedItems[0]?.id, false);
+  }, [handleOpenFeedIndex, st.displayedItems]);
 
   const { setActiveCreator, setActiveNiche, setMode, mode, loading, loadingMore, page, totalPages, loadFeed } = st;
   const handleCardCreator = useCallback(
@@ -90,6 +100,31 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
       scrollGridToTop();
     },
     [setActiveCreator, setActiveNiche, setMode, mode, scrollGridToTop]
+  );
+
+  const renderGridItem = useCallback(
+    ({ item, index }: { item: RgGifItem; index: number }) => (
+      <RgGridCard
+        item={item}
+        index={index}
+        isFavorited={Boolean(st.favoriteIds[item.id])}
+        cardWidth={cardWidth}
+        posterHeight={posterHeight}
+        compact={columns === 3}
+        onOpen={handleOpenFeedIndex}
+        onToggleFavorite={st.toggleFavorite}
+        onSelectCreator={handleCardCreator}
+      />
+    ),
+    [st.favoriteIds, cardWidth, posterHeight, columns, handleOpenFeedIndex, st.toggleFavorite, handleCardCreator]
+  );
+
+  const getGridItemLayout = useCallback(
+    (_data: ArrayLike<RgGifItem> | null | undefined, index: number) => {
+      const rowIndex = Math.floor(index / columns);
+      return { length: rowPitch, offset: rowPitch * rowIndex, index };
+    },
+    [columns, rowPitch]
   );
 
   const handleLoadMore = useCallback(() => {
@@ -207,18 +242,8 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
         followedCount={st.followedHandles.length}
         hasItems={st.displayedItems.length > 0}
         onToggleTransFocus={st.handleToggleTransFocus}
-        onStartLounge={() => {
-          setLoungeStart(true);
-          setFeedStartIndex(0);
-          setFeedStartItemId(st.displayedItems[0]?.id || null);
-          setFeedOpen(true);
-        }}
-        onStartSwipeFeed={() => {
-          setLoungeStart(false);
-          setFeedStartIndex(0);
-          setFeedStartItemId(st.displayedItems[0]?.id || null);
-          setFeedOpen(true);
-        }}
+        onStartLounge={handleStartLounge}
+        onStartSwipeFeed={handleStartSwipeFeed}
         onChangeSearch={(txt) => {
           st.setSearchInput(txt);
           st.setShowSuggestions(txt.trim().length >= 2);
@@ -268,9 +293,10 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
           contentContainerStyle={columns === 3 ? styles.gridContentCompact : styles.gridContent}
           initialNumToRender={columns === 3 ? 15 : 10}
           maxToRenderPerBatch={columns === 3 ? 12 : 8}
-          updateCellsBatchingPeriod={30}
+          updateCellsBatchingPeriod={24}
           windowSize={7}
           removeClippedSubviews
+          getItemLayout={getGridItemLayout}
           onEndReached={handleLoadMore}
           onEndReachedThreshold={0.45}
           refreshControl={
@@ -334,19 +360,7 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
               </View>
             ) : null
           }
-          renderItem={({ item, index }) => (
-            <RgGridCard
-              item={item}
-              index={index}
-              isFavorited={Boolean(st.favoriteIds[item.id])}
-              cardWidth={cardWidth}
-              posterHeight={posterHeight}
-              compact={columns === 3}
-              onOpen={handleOpenFeedIndex}
-              onToggleFavorite={st.toggleFavorite}
-              onSelectCreator={handleCardCreator}
-            />
-          )}
+          renderItem={renderGridItem}
         />
       )}
 

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { api } from '../../services/api';
-import { fetchRgFeed, fetchRgSuggestions, fetchRgTrendingTags } from '../../services/redgifs';
+import { clearRgFeedCache, fetchRgFeed, fetchRgSuggestions, fetchRgTrendingTags } from '../../services/redgifs';
 import {
   buildRgWatchUrl,
+  getRgMediaHeaders,
   isTransScopedTag,
   RG_TRANS_PRESETS,
   RG_TRANS_QUICK_TAGS,
@@ -45,6 +46,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
 
   const userInteractedRef = useRef(false);
   const feedSeqRef = useRef(0);
+  const feedAbortRef = useRef<AbortController | null>(null);
   const followedHandlesRef = useRef(followedHandles);
   followedHandlesRef.current = followedHandles;
 
@@ -62,6 +64,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
     });
     return () => {
       mounted = false;
+      feedAbortRef.current?.abort();
     };
   }, []);
 
@@ -79,18 +82,27 @@ export function useRgFeedState(scrollGridToTop: () => void) {
       setSuggestions({ tags: [], niches: [] });
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetchRgSuggestions(clean)
-        .then((res) => { if (!cancelled) setSuggestions(res); })
-        .catch(() => { if (!cancelled) setSuggestions({ tags: [], niches: [] }); });
-    }, 280);
-    return () => { cancelled = true; clearTimeout(timer); };
+      fetchRgSuggestions(clean, controller.signal)
+        .then((res) => {
+          if (!controller.signal.aborted) setSuggestions(res);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setSuggestions({ tags: [], niches: [] });
+        });
+    }, 240);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
   }, [searchInput, showSuggestions]);
 
   const favoriteIds = useMemo(() => {
     const map: Record<string, boolean> = {};
-    favorites.forEach((f) => { map[f.id] = true; });
+    favorites.forEach((f) => {
+      map[f.id] = true;
+    });
     return map;
   }, [favorites]);
 
@@ -148,24 +160,41 @@ export function useRgFeedState(scrollGridToTop: () => void) {
         setRefreshing(false);
         return;
       }
+
+      // Abort any previous non-append feed request so stale slow responses never overwrite fresh taps
+      if (!opts?.append) {
+        feedAbortRef.current?.abort();
+      }
+      const controller = new AbortController();
+      if (!opts?.append) {
+        feedAbortRef.current = controller;
+      }
+
       const seq = ++feedSeqRef.current;
-      if (opts?.refresh) setRefreshing(true);
-      else if (opts?.append) setLoadingMore(true);
-      else {
+      if (opts?.refresh) {
+        clearRgFeedCache();
+        setRefreshing(true);
+      } else if (opts?.append) {
+        setLoadingMore(true);
+      } else {
         setLoading(true);
-        setItems([]);
       }
       setErrorMsg(null);
+
       try {
         if (mode === 'following') {
-          const merged = await fetchFollowingCreatorsFeed(followedHandlesRef.current);
-          if (seq !== feedSeqRef.current) return;
+          const merged = await fetchFollowingCreatorsFeed(followedHandlesRef.current, {
+            bypassCache: Boolean(opts?.refresh),
+            signal: controller.signal,
+          });
+          if (seq !== feedSeqRef.current || controller.signal.aborted) return;
           setItems(merged);
           setPage(1);
           setTotalPages(1);
-          if (merged.length > 0) requestAnimationFrame(scrollGridToTop);
+          if (merged.length > 0 && !opts?.refresh) requestAnimationFrame(scrollGridToTop);
           return;
         }
+
         const hasCustomFilter = Boolean(activeCreator || activeNiche || activeTags?.length);
         const res = await fetchRgFeed({
           order: mode,
@@ -177,9 +206,14 @@ export function useRgFeedState(scrollGridToTop: () => void) {
           isGlobal: Boolean(selectedPreset?.isGlobal && !hasCustomFilter && !activeSearch),
           page: targetPage,
           count: 30,
+          bypassCache: Boolean(opts?.refresh),
+          signal: controller.signal,
         });
-        if (seq !== feedSeqRef.current) return;
-        setPage(res.page); setTotalPages(res.pages);
+        if (seq !== feedSeqRef.current || controller.signal.aborted) return;
+
+        setPage(res.page);
+        setTotalPages(res.pages);
+
         if (!opts?.append && res.relatedTags.length > 0) {
           setTrendingTags((prev) => {
             const base = transFocus ? RG_TRANS_QUICK_TAGS : prev;
@@ -190,6 +224,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
             return [...base, ...extra].slice(0, 32);
           });
         }
+
         if (opts?.append) {
           setItems((prev) => {
             const seen = new Set(prev.map((x) => x.id));
@@ -198,16 +233,22 @@ export function useRgFeedState(scrollGridToTop: () => void) {
         } else {
           setItems(res.items);
           if (!opts?.refresh) requestAnimationFrame(scrollGridToTop);
+          const mediaHeaders = getRgMediaHeaders();
           res.items.slice(0, 12).forEach((it) => {
             const p = it.posterUrl || it.thumbnailUrl;
-            if (p) Image.prefetch(p).catch(() => {});
+            if (p) Image.prefetch(p, { headers: mediaHeaders }).catch(() => {});
           });
         }
       } catch (err: unknown) {
-        if (seq === feedSeqRef.current) setErrorMsg(err instanceof Error ? err.message : 'Unable to reach feed');
+        if (err instanceof Error && err.name === 'AbortError') return;
+        if (seq === feedSeqRef.current) {
+          setErrorMsg(err instanceof Error ? err.message : 'Unable to reach feed');
+        }
       } finally {
         if (seq === feedSeqRef.current) {
-          setLoading(false); setRefreshing(false); setLoadingMore(false);
+          setLoading(false);
+          setRefreshing(false);
+          setLoadingMore(false);
         }
       }
     },
@@ -219,22 +260,25 @@ export function useRgFeedState(scrollGridToTop: () => void) {
     if (mode !== 'saved') loadFeed(1);
     else setLoading(false);
   }, [mode, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, loadFeed]);
+
   useEffect(() => {
     if (prevFollowedRef.current === followedHandles) return;
     prevFollowedRef.current = followedHandles;
     if (mode === 'following') loadFeed(1);
   }, [followedHandles, mode, loadFeed]);
 
-  useEffect(() => {
-    scrollGridToTop();
-  }, [mode, activeSearch, activeCreator, activeNiche, activeTags, activePresetId, transFocus, scrollGridToTop]);
-
-  const resetFiltersToDefault = useCallback((nextFocus: boolean) => {
-    setActivePresetId(nextFocus ? 'all-trans' : 'all-rg');
-    setSearchInput(''); setActiveSearch(''); setActiveCreator(null);
-    setActiveNiche(null); setActiveTags(null); setShowSuggestions(false);
-    scrollGridToTop();
-  }, [scrollGridToTop]);
+  const resetFiltersToDefault = useCallback(
+    (nextFocus: boolean) => {
+      setActivePresetId(nextFocus ? 'all-trans' : 'all-rg');
+      setSearchInput('');
+      setActiveSearch('');
+      setActiveCreator(null);
+      setActiveNiche(null);
+      setActiveTags(null);
+      setShowSuggestions(false);
+    },
+    []
+  );
 
   const handleToggleTransFocus = useCallback(() => {
     userInteractedRef.current = true;
@@ -245,46 +289,78 @@ export function useRgFeedState(scrollGridToTop: () => void) {
     if (next) setTrendingTags(RG_TRANS_QUICK_TAGS);
   }, [transFocus, resetFiltersToDefault]);
 
-  const handleSelectPreset = useCallback((preset: RgPresetCategory) => {
-    userInteractedRef.current = true;
-    setActivePresetId(preset.id); setSearchInput(''); setActiveSearch('');
-    setActiveCreator(null); setActiveNiche(null); setActiveTags(null); setShowSuggestions(false);
-    if (mode === 'saved' || mode === 'following') setMode('trending');
-    scrollGridToTop();
-  }, [mode, scrollGridToTop]);
+  const handleSelectPreset = useCallback(
+    (preset: RgPresetCategory) => {
+      userInteractedRef.current = true;
+      setActivePresetId(preset.id);
+      setSearchInput('');
+      setActiveSearch('');
+      setActiveCreator(null);
+      setActiveNiche(null);
+      setActiveTags(null);
+      setShowSuggestions(false);
+      if (mode === 'saved' || mode === 'following') setMode('trending');
+    },
+    [mode]
+  );
 
   const handleSubmitSearch = useCallback(() => {
     userInteractedRef.current = true;
     const trimmed = searchInput.trim();
-    setShowSuggestions(false); setActiveCreator(null); setActiveNiche(null); setActiveTags(null);
-    if (!trimmed) { setActiveSearch(''); setActivePresetId(transFocus ? 'all-trans' : 'all-rg'); }
-    else { setActivePresetId(null); setActiveSearch(trimmed); }
-    if (mode === 'saved' || mode === 'following') setMode('trending');
-    scrollGridToTop();
-  }, [searchInput, transFocus, mode, scrollGridToTop]);
-
-  const handleSelectTagFilter = useCallback((rawTag: string, toggleOffIfActive = false) => {
-    userInteractedRef.current = true;
-    const tag = rawTag.trim();
-    if (!tag) return;
-    if (toggleOffIfActive && activeTags?.[activeTags.length - 1]?.toLowerCase() === tag.toLowerCase()) {
-      resetFiltersToDefault(transFocus);
-      return;
-    }
-    setActivePresetId(null); setActiveCreator(null); setActiveNiche(null); setActiveSearch('');
-    setSearchInput(tag); setActiveTags(transFocus && !isTransScopedTag(tag) ? ['Trans', tag] : [tag]);
     setShowSuggestions(false);
+    setActiveCreator(null);
+    setActiveNiche(null);
+    setActiveTags(null);
+    if (!trimmed) {
+      setActiveSearch('');
+      setActivePresetId(transFocus ? 'all-trans' : 'all-rg');
+    } else {
+      setActivePresetId(null);
+      setActiveSearch(trimmed);
+    }
     if (mode === 'saved' || mode === 'following') setMode('trending');
-    scrollGridToTop();
-  }, [activeTags, transFocus, mode, scrollGridToTop, resetFiltersToDefault]);
+  }, [searchInput, transFocus, mode]);
 
-  const handleSelectNicheFilter = useCallback((niche: RgNicheItem) => {
+  const handleSelectTagFilter = useCallback(
+    (rawTag: string, toggleOffIfActive = false) => {
+      userInteractedRef.current = true;
+      const tag = rawTag.trim();
+      if (!tag) return;
+      if (toggleOffIfActive && activeTags?.[activeTags.length - 1]?.toLowerCase() === tag.toLowerCase()) {
+        resetFiltersToDefault(transFocus);
+        return;
+      }
+      setActivePresetId(null);
+      setActiveCreator(null);
+      setActiveNiche(null);
+      setActiveSearch('');
+      setSearchInput(tag);
+      setActiveTags(transFocus && !isTransScopedTag(tag) ? ['Trans', tag] : [tag]);
+      setShowSuggestions(false);
+      if (mode === 'saved' || mode === 'following') setMode('trending');
+    },
+    [activeTags, transFocus, mode, resetFiltersToDefault]
+  );
+
+  const handleSelectNicheFilter = useCallback(
+    (niche: RgNicheItem) => {
+      userInteractedRef.current = true;
+      setActivePresetId(null);
+      setActiveCreator(null);
+      setActiveTags(null);
+      setActiveSearch('');
+      setSearchInput(niche.name);
+      setActiveNiche({ id: niche.id, name: niche.name });
+      setShowSuggestions(false);
+      if (mode === 'saved' || mode === 'following') setMode('trending');
+    },
+    [mode]
+  );
+
+  const clearSearch = useCallback(() => {
     userInteractedRef.current = true;
-    setActivePresetId(null); setActiveCreator(null); setActiveTags(null); setActiveSearch('');
-    setSearchInput(niche.name); setActiveNiche({ id: niche.id, name: niche.name }); setShowSuggestions(false);
-    if (mode === 'saved' || mode === 'following') setMode('trending');
-    scrollGridToTop();
-  }, [mode, scrollGridToTop]);
+    resetFiltersToDefault(transFocus);
+  }, [resetFiltersToDefault, transFocus]);
 
   const displayedItems = useMemo(
     () => (mode !== 'saved' ? items : filterFavoriteGifs(favorites, activeSearch, activeCreator, activeTags)),
@@ -292,12 +368,43 @@ export function useRgFeedState(scrollGridToTop: () => void) {
   );
 
   return {
-    mode, setMode, transFocus, activePresetId, setActivePresetId, searchInput, setSearchInput, activeSearch,
-    activeCreator, setActiveCreator, activeNiche, setActiveNiche, activeTags,
-    loading, refreshing, loadingMore, errorMsg, trendingTags, suggestions, showSuggestions, setShowSuggestions,
-    favorites, favoriteIds, followedHandles, followedMap, displayedItems, page, totalPages,
-    loadFeed, toggleFavorite, saveRgLinkToDb, toggleFollowCreator, handleToggleTransFocus, handleSelectPreset,
-    handleSubmitSearch, handleSelectTagFilter, handleSelectNicheFilter,
-    clearSearch: () => { userInteractedRef.current = true; resetFiltersToDefault(transFocus); },
+    mode,
+    setMode,
+    transFocus,
+    activePresetId,
+    setActivePresetId,
+    searchInput,
+    setSearchInput,
+    activeSearch,
+    activeCreator,
+    setActiveCreator,
+    activeNiche,
+    setActiveNiche,
+    activeTags,
+    loading,
+    refreshing,
+    loadingMore,
+    errorMsg,
+    trendingTags,
+    suggestions,
+    showSuggestions,
+    setShowSuggestions,
+    favorites,
+    favoriteIds,
+    followedHandles,
+    followedMap,
+    displayedItems,
+    page,
+    totalPages,
+    loadFeed,
+    toggleFavorite,
+    saveRgLinkToDb,
+    toggleFollowCreator,
+    handleToggleTransFocus,
+    handleSelectPreset,
+    handleSubmitSearch,
+    handleSelectTagFilter,
+    handleSelectNicheFilter,
+    clearSearch,
   };
 }

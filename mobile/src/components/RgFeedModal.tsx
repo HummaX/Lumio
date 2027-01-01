@@ -342,7 +342,6 @@ export const RgFeedModal: React.FC<RgFeedModalProps> = ({
             disableIntervalMomentum
             decelerationRate="fast"
             overScrollMode="never"
-            removeClippedSubviews
             showsVerticalScrollIndicator={false}
             contentOffset={{ x: 0, y: safeInitialIndex * containerHeight }}
             initialScrollIndex={safeInitialIndex}

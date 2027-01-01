@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { ArrowUpDown, HardDrive, Heart, LayoutGrid, Lock, Search, X } from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
+import { ArrowUpDown, HardDrive, Heart, LayoutGrid, Lock, Search, Settings, X } from 'lucide-react-native';
 import { UserSession, VpnStatusInfo } from '../../types';
 import { BrandLogo } from '../BrandLogo';
 import { UserAvatar } from '../ui/UserAvatar';
@@ -110,9 +111,19 @@ export const CinemaHeader: React.FC<CinemaHeaderProps> = ({
             </TouchableOpacity>
           ) : null}
 
-          <TouchableOpacity onPress={onOpenAccount} style={[styles.userBtn, { borderWidth: 0, backgroundColor: 'transparent' }]} accessibilityLabel="Account and settings">
-            <UserAvatar avatar={user?.avatar} seed={user?.username} size={36} />
-            {hasAppUpdate && <View style={styles.updateDot} />}
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              onOpenAccount();
+            }}
+            activeOpacity={0.8}
+            style={[styles.userSettingsBtn, hasAppUpdate && styles.userSettingsBtnUpdate]}
+            accessibilityLabel="Account and settings"
+          >
+            <UserAvatar avatar={user?.avatar} seed={user?.username} size={31} />
+            <View style={[styles.userSettingsGearBadge, hasAppUpdate && styles.userSettingsGearBadgeUpdate]}>
+              <Settings size={9} color={hasAppUpdate ? '#0b0d11' : '#e2e8f0'} strokeWidth={2.4} />
+            </View>
           </TouchableOpacity>
         </View>
       </View>

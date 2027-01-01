@@ -388,20 +388,15 @@ test('Regression: Offline videos play locally without internet loading telemetry
   assert.match(cinemaLib, /REMOTE_ONLY/, 'Mobile Library should only filter out REMOTE_ONLY un-downloaded Drive items');
 });
 
-test('Regression: Native Mobile Roadmap & API Docs modal is wired cleanly and zero third-party Asana naming exists', () => {
+test('Regression: Roadmap is removed from mobile settings while Web Roadmap & API Docs keep sticky sidebars and zero third-party Asana naming', () => {
   const settings = readMobileFile('src/components/AccountSettingsModal.tsx');
-  assert.match(settings, /import \{ DocsRoadmapModal \} from '\.\/DocsRoadmapModal'/, 'AccountSettingsModal must import DocsRoadmapModal');
-  assert.match(settings, /Roadmap &amp; API Docs/, 'AccountSettingsModal must expose Roadmap & API Docs entry');
+  assert.doesNotMatch(settings, /DocsRoadmapModal/, 'AccountSettingsModal must not import or render DocsRoadmapModal on mobile');
+  assert.doesNotMatch(settings, /Roadmap &amp; API Docs/, 'AccountSettingsModal must not expose Roadmap entry on mobile');
+  assert.ok(!fs.existsSync(path.join(SRC_ROOT, 'components', 'DocsRoadmapModal.tsx')), 'DocsRoadmapModal.tsx must be removed from mobile');
 
-  const modal = readMobileFile('src/components/DocsRoadmapModal.tsx');
-  assert.match(modal, /<LumioModal\b/, 'DocsRoadmapModal must use LumioModal');
-  assert.match(modal, /useAndroidSafeInsets\(\)/, 'DocsRoadmapModal must use useAndroidSafeInsets');
-  assert.doesNotMatch(modal, /\buseSafeAreaInsets\b/, 'DocsRoadmapModal must not call raw useSafeAreaInsets');
-  assert.match(modal, /api\.getRoadmapState\(\)/, 'DocsRoadmapModal must sync live roadmap state from backend');
-
-  const apiSrc = readMobileFile('src/services/api.ts');
-  assert.match(apiSrc, /\/api\/roadmap\/state/, 'mobile api.ts must expose /api/roadmap/state');
-  assert.match(apiSrc, /\/api\/roadmap\/items\/\$\{encodeURIComponent\(itemId\)\}\/comments/, 'mobile api.ts must expose roadmap comments endpoint');
+  const cinemaHeader = readMobileFile('src/components/cinema/CinemaHeader.tsx');
+  assert.match(cinemaHeader, /userSettingsBtn/, 'CinemaHeader must render the polished userSettingsBtn');
+  assert.match(cinemaHeader, /userSettingsGearBadge/, 'CinemaHeader must render settings gear badge on user avatar button');
 
   const repoRoot = path.resolve(SRC_ROOT, '..', '..');
   const webRoadmap = fs.readFileSync(path.join(repoRoot, 'frontend', 'src', 'components', 'docs', 'RoadmapView.tsx'), 'utf8');
@@ -453,8 +448,13 @@ test('Regression: RG section enforces AbortController timeouts, feed LRU cache, 
 
   const rgScreen = readMobileFile('src/screens/RGScreen.tsx');
   assert.match(rgScreen, /const renderGridItem = useCallback/, 'RGScreen must memoize renderGridItem');
-  assert.match(rgScreen, /getItemLayout=\{getGridItemLayout\}/, 'RGScreen must provide getItemLayout for 120Hz grid scrolling');
+  assert.doesNotMatch(rgScreen, /getItemLayout=/, 'RGScreen multi-column FlatList with dynamic header must NOT use getItemLayout (causes twitching & mismatched taps)');
+  assert.doesNotMatch(rgScreen, /removeClippedSubviews/, 'RGScreen grid must NOT enable removeClippedSubviews on Android (causes misrouted taps)');
+  assert.match(rgScreen, /st\.displayedItems\.findIndex\(\(x\) => x\.id === itemId\)/, 'RGScreen must resolve live item index by itemId on tap');
   assert.match(rgScreen, /handleStartLounge[\s\S]*?handleOpenFeedIndex\(0/, 'RGScreen Lounge launch must pre-warm rgPreloadCache');
+
+  const rgState = readMobileFile('src/components/rg/useRgFeedState.ts');
+  assert.match(rgState, /loadingMoreRef\.current/, 'useRgFeedState must guard onEndReached appends synchronously with loadingMoreRef');
 
   const feedHelpers = readMobileFile('src/components/rg/rgFeedHelpers.ts');
   assert.match(feedHelpers, /MAX_FOLLOWED_CREATORS = 12/, 'Following feed must load up to 12 followed creators in batches');
@@ -493,4 +493,9 @@ test('Regression: Browser opens new link tabs in background, preloads silently, 
   const bottomBar = readMobileFile('src/components/browser/BrowserBottomBar.tsx');
   assert.match(bottomBar, /export const BrowserBottomBar:[\s\S]*?React\.memo\(/, 'BrowserBottomBar must be wrapped in React.memo');
   assert.match(bottomBar, /Animated\.spring\(badgeScale/, 'BrowserBottomBar tab counter must animate on background tab open');
+
+  const blockedToast = readMobileFile('src/components/browser/BlockedRedirectToast.tsx');
+  assert.match(blockedToast, /POPUP BLOCKED/, 'BlockedRedirectToast must render polished POPUP BLOCKED header');
+  assert.match(blockedToast, /<ExternalLink size=\{12\.5\} color="#ffffff"/, 'BlockedRedirectToast Open button icon must match crisp white text');
+  assert.match(screenSrc, /compactDlInnerRing/, 'BrowserScreen download FAB must render polished teal inner ring');
 });

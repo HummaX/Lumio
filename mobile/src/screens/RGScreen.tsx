@@ -45,10 +45,8 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
 
   const horizontalPad = columns === 3 ? 24 : 28;
   const colGap = columns === 3 ? 8 : 12;
-  const rowGap = columns === 3 ? 8 : 12;
   const cardWidth = Math.max(96, Math.floor((winWidth - horizontalPad - colGap * (columns - 1)) / columns));
   const posterHeight = Math.round(cardWidth * (columns === 3 ? 1.45 : 1.42));
-  const rowPitch = posterHeight + rowGap;
 
   const [feedOpen, setFeedOpen] = useState(false);
   const [loungeStart, setLoungeStart] = useState(false);
@@ -71,13 +69,17 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
 
   const handleOpenFeedIndex = useCallback(
     (idx: number, itemId?: string, lounge = false) => {
-      const targets = computePreloadTargets(st.displayedItems, idx, 'sd', 2);
+      const resolvedIdx = itemId
+        ? st.displayedItems.findIndex((x) => x.id === itemId)
+        : idx;
+      const safeIdx = resolvedIdx >= 0 ? resolvedIdx : Math.max(0, Math.min(idx, st.displayedItems.length - 1));
+      const targets = computePreloadTargets(st.displayedItems, safeIdx, 'sd', 2);
       if (targets.length > 0) {
         rgPreloadCache.preloadWindow(targets, getRgMediaHeaders());
       }
       setLoungeStart(lounge);
-      setFeedStartIndex(idx);
-      setFeedStartItemId(itemId || st.displayedItems[idx]?.id || null);
+      setFeedStartIndex(safeIdx);
+      setFeedStartItemId(itemId || st.displayedItems[safeIdx]?.id || null);
       setFeedOpen(true);
     },
     [st.displayedItems]
@@ -117,14 +119,6 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
       />
     ),
     [st.favoriteIds, cardWidth, posterHeight, columns, handleOpenFeedIndex, st.toggleFavorite, handleCardCreator]
-  );
-
-  const getGridItemLayout = useCallback(
-    (_data: ArrayLike<RgGifItem> | null | undefined, index: number) => {
-      const rowIndex = Math.floor(index / columns);
-      return { length: rowPitch, offset: rowPitch * rowIndex, index };
-    },
-    [columns, rowPitch]
   );
 
   const handleLoadMore = useCallback(() => {
@@ -292,13 +286,11 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
           columnWrapperStyle={columns === 3 ? styles.gridRowCompact : styles.gridRow}
           contentContainerStyle={columns === 3 ? styles.gridContentCompact : styles.gridContent}
           initialNumToRender={columns === 3 ? 15 : 10}
-          maxToRenderPerBatch={columns === 3 ? 12 : 8}
-          updateCellsBatchingPeriod={24}
+          maxToRenderPerBatch={columns === 3 ? 10 : 8}
+          updateCellsBatchingPeriod={30}
           windowSize={7}
-          removeClippedSubviews
-          getItemLayout={getGridItemLayout}
           onEndReached={handleLoadMore}
-          onEndReachedThreshold={0.45}
+          onEndReachedThreshold={0.4}
           refreshControl={
             <RefreshControl
               refreshing={st.refreshing}

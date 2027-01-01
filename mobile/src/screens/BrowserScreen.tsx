@@ -344,17 +344,28 @@ export const BrowserScreen = React.memo(function BrowserScreen({
           <View
             style={[
               bStyles.bgTabToast,
-              media.rankedSniffed.length > 0 && { right: 68 },
+              media.rankedSniffed.length > 0 && { right: 76 },
             ]}
           >
             <View style={bStyles.bgTabToastLeft}>
-              <Layers size={14} color={bgTabNotice.isPrivate ? '#c084fc' : '#2dd4bf'} />
+              <View
+                style={[
+                  bStyles.bgTabIconBadge,
+                  bgTabNotice.isPrivate && {
+                    backgroundColor: 'rgba(192, 132, 252, 0.16)',
+                    borderColor: 'rgba(192, 132, 252, 0.38)',
+                  },
+                ]}
+              >
+                <Layers size={14} color={bgTabNotice.isPrivate ? '#c084fc' : '#5eead4'} />
+              </View>
               <Text style={bStyles.bgTabToastText} numberOfLines={1}>
                 Opened in background · {bgTabNotice.host}
               </Text>
             </View>
             <TouchableOpacity
               onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
                 const targetId = bgTabNotice.tabId;
                 setBgTabNotice(null);
                 if (bgTabTimerRef.current) clearTimeout(bgTabTimerRef.current);
@@ -365,7 +376,7 @@ export const BrowserScreen = React.memo(function BrowserScreen({
               activeOpacity={0.82}
             >
               <Text style={bStyles.bgTabSwitchText}>Switch</Text>
-              <ArrowUpRight size={12} color="#ffffff" />
+              <ArrowUpRight size={12.5} color="#ffffff" />
             </TouchableOpacity>
           </View>
         )}
@@ -375,15 +386,19 @@ export const BrowserScreen = React.memo(function BrowserScreen({
             testID="browser-download-fab"
             style={bStyles.compactDlFab}
             onPress={() => {
-              Haptics.selectionAsync().catch(() => {});
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
               setMediaSheetOpen(true);
             }}
-            activeOpacity={0.85}
+            activeOpacity={0.82}
             accessibilityLabel={`${media.rankedSniffed.length} detected videos`}
           >
-            <Download size={17} color="#e4e4e7" />
+            <View style={bStyles.compactDlInnerRing}>
+              <Download size={18} color="#5eead4" strokeWidth={2.3} />
+            </View>
             <View style={bStyles.compactDlBadge}>
-              <Text style={bStyles.compactDlBadgeText}>{media.rankedSniffed.length}</Text>
+              <Text style={bStyles.compactDlBadgeText}>
+                {media.rankedSniffed.length > 9 ? '9+' : media.rankedSniffed.length}
+              </Text>
             </View>
           </TouchableOpacity>
         )}

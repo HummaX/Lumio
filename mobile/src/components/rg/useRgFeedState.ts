@@ -47,6 +47,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
   const userInteractedRef = useRef(false);
   const feedSeqRef = useRef(0);
   const feedAbortRef = useRef<AbortController | null>(null);
+  const loadingMoreRef = useRef(false);
   const followedHandlesRef = useRef(followedHandles);
   followedHandlesRef.current = followedHandles;
 
@@ -161,9 +162,12 @@ export function useRgFeedState(scrollGridToTop: () => void) {
         return;
       }
 
+      if (opts?.append && loadingMoreRef.current) return;
+
       // Abort any previous non-append feed request so stale slow responses never overwrite fresh taps
       if (!opts?.append) {
         feedAbortRef.current?.abort();
+        loadingMoreRef.current = false;
       }
       const controller = new AbortController();
       if (!opts?.append) {
@@ -175,6 +179,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
         clearRgFeedCache();
         setRefreshing(true);
       } else if (opts?.append) {
+        loadingMoreRef.current = true;
         setLoadingMore(true);
       } else {
         setLoading(true);
@@ -245,6 +250,7 @@ export function useRgFeedState(scrollGridToTop: () => void) {
           setErrorMsg(err instanceof Error ? err.message : 'Unable to reach feed');
         }
       } finally {
+        if (opts?.append) loadingMoreRef.current = false;
         if (seq === feedSeqRef.current) {
           setLoading(false);
           setRefreshing(false);

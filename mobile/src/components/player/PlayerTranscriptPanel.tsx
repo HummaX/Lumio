@@ -261,6 +261,11 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
     };
   }, [activeJob, liveSseTransfers, source]);
 
+  const onFlashBannerRef = useRef(onFlashBanner);
+  onFlashBannerRef.current = onFlashBanner;
+  const onTracksLoadedRef = useRef(onTracksLoaded);
+  onTracksLoadedRef.current = onTracksLoaded;
+
   // Auto-load finished transcript immediately when SSE reports completion (no polling when SSE is live)
   useEffect(() => {
     if (!visible || !liveJobSnapshot || !source) return;
@@ -271,7 +276,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
     }
     if (st === 'FAILED' || st === 'CANCELLED') {
       setActiveJob(null);
-      onFlashBanner?.(liveJobSnapshot.stage || 'Subtitle job ended');
+      onFlashBannerRef.current?.(liveJobSnapshot.stage || 'Subtitle job ended');
       return;
     }
     if (sseState === 'live') return;
@@ -282,7 +287,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
           setActiveJob(res.active_job || null);
           if ((res.tracks || []).length > tracks.length) {
             setTracks(res.tracks);
-            onTracksLoaded?.(res.tracks);
+            onTracksLoadedRef.current?.(res.tracks);
             const newest = res.tracks[0];
             setSelectedTrackId(newest.track_id);
             loadTrackCues(newest.track_id, res.tracks);
@@ -291,7 +296,7 @@ export const PlayerTranscriptPanel: React.FC<PlayerTranscriptPanelProps> = ({
         .catch(() => {});
     }, 5000);
     return () => clearInterval(id);
-  }, [visible, liveJobSnapshot?.job_id, liveJobSnapshot?.status, liveJobSnapshot?.stage, sseState, source, tracks.length, loadTrackCues, fetchTracks, onFlashBanner]);
+  }, [visible, liveJobSnapshot?.job_id, liveJobSnapshot?.status, liveJobSnapshot?.stage, sseState, source, tracks.length, loadTrackCues, fetchTracks]);
 
   // Sync active captions toggle to video overlay
   useEffect(() => {

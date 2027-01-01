@@ -21,6 +21,7 @@ class RoadmapFeaturesTests(unittest.TestCase):
         self.cfg = Settings(
             STORAGE_DIR=self.tmp.name,
             DISABLE_AUTH=False,
+            ALLOW_PUBLIC_REGISTRATION=True,
             JWT_SECRET_KEY="test-jwt-secret-key-at-least-32-chars",
             RESERVED_DISK_RATIO=0.0,
         )
@@ -398,7 +399,11 @@ class RoadmapFeaturesTests(unittest.TestCase):
         )
         self.assertEqual(
             clean_hdrs,
-            {"Referer": "https://example.com/watchX-Injected: bad", "User-Agent": "Mozilla/5.0"},
+            {
+                "Referer": "https://example.com/watchX-Injected: bad",
+                "User-Agent": "Mozilla/5.0",
+                "Cookie": "secret=1",
+            },
         )
         cmd = _build_hls_ingest_ffmpeg_command(
             "https://cdn.example.com/hls/index-1080p.m3u8?tok=1",

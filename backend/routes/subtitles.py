@@ -521,9 +521,12 @@ async def generate_subtitles_job(
 
     local_path = ""
     title = (payload.title or "").strip()
+    clean_source_id = (payload.source_id or "").strip()
+    if not clean_source_id:
+        raise HTTPException(status_code=400, detail="source_id is required.")
 
     if st in ("local", "vault"):
-        video = await repo.get_by_id(payload.source_id)
+        video = await repo.get_by_id(clean_source_id)
         if not video:
             raise HTTPException(status_code=404, detail="Video not found.")
         owner = str(video.get("owner_username") or "").strip()

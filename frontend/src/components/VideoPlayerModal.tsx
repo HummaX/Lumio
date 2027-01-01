@@ -269,14 +269,17 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
 
   const effectivePct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
+  // Sync seekbar fill statically when paused or HUD hidden (avoids restarting RAF 4x/sec)
+  useEffect(() => {
+    const fillEl = seekFillRef.current;
+    if (!fillEl || (isPlaying && hudVisible && duration > 0)) return;
+    fillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, effectivePct / 100))})`;
+  }, [effectivePct, isPlaying, hudVisible, duration]);
+
   // High-refresh-rate (60/120/240Hz) GPU seekbar glide without React re-renders
   useEffect(() => {
     const fillEl = seekFillRef.current;
-    if (!fillEl) return;
-    if (!isPlaying || !hudVisible || duration <= 0) {
-      fillEl.style.transform = `scaleX(${Math.max(0, Math.min(1, effectivePct / 100))})`;
-      return;
-    }
+    if (!fillEl || !isPlaying || !hudVisible || duration <= 0) return;
     let rafId = 0;
     const tick = () => {
       const vid = videoRef.current;
@@ -293,7 +296,7 @@ export const VideoPlayerModal: React.FC<VideoPlayerModalProps> = ({
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, hudVisible, duration, effectivePct, hlsState.playbackModeRef, hlsState.hlsOffsetRef]);
+  }, [isPlaying, hudVisible, duration, hlsState.playbackModeRef, hlsState.hlsOffsetRef]);
   const streamUrl = mediaData.signedReady ? mediaData.signedUrls?.stream_url || api.getStreamUrl(activeVideo.video_id) : undefined;
   const directVideoSrc = hlsState.playbackMode === 'direct' ? streamUrl : undefined;
   const startOffset = resumeSeconds > 0 ? resumeSeconds : Number(activeVideo.last_position_seconds || 0);

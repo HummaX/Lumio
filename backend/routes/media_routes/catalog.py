@@ -125,12 +125,27 @@ async def scan_local_media(request: Request) -> Dict[str, Any]:
             "updated_at": datetime.utcnow().isoformat(),
         }
 
+        broker = getattr(request.app.state, "transfer_broker", None)
+
         async def _scan_meta(target_id: str = vid_id, target_path: Path = fpath) -> None:
-            async with scan_sem:
-                await _dep("_extract_and_save_metadata", _extract_and_save_metadata)(
-                    repo, app_settings, target_id, target_path, transfer_entry=transfers[target_id]
-                )
-            transfers[target_id].update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+            entry = transfers.get(target_id)
+            try:
+                async with scan_sem:
+                    await _dep("_extract_and_save_metadata", _extract_and_save_metadata)(
+                        repo, app_settings, target_id, target_path, transfer_entry=entry
+                    )
+                if entry is not None:
+                    entry.update({"status": "LOCAL_READY", "stage": "Ready to stream", "percentage": 100.0})
+                    if broker is not None and hasattr(broker, "set_transfer"):
+                        await broker.set_transfer(target_id, entry)
+            except Exception as exc:
+                if entry is not None:
+                    entry.update({"status": "FAILED", "stage": "Metadata scan failed", "error": str(exc)[:240]})
+                    if broker is not None and hasattr(broker, "set_transfer"):
+                        try:
+                            await broker.set_transfer(target_id, entry)
+                        except Exception:
+                            pass
 
         asyncio.create_task(_scan_meta())
 

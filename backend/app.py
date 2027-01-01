@@ -466,7 +466,9 @@ def create_app(
         except Exception:
             pass
         try:
-            await app.state.sprite_queue.shutdown()
+            from backend.torrent_client import close_shared_qbit_client
+
+            await close_shared_qbit_client()
         except Exception:
             pass
         if auto_sync_task is not None:
@@ -574,12 +576,17 @@ def create_app(
         }
         auth_hdr = (request.headers.get("authorization") or "").strip().lower()
         is_bearer_auth = auth_hdr.startswith("bearer ")
+        is_mobile_refresh = (
+            request.url.path == "/api/auth/refresh"
+            and (request.headers.get("x-auth-token-mode") or "").strip().lower() == "mobile"
+        )
         if (
             getattr(app_settings, "CSRF_ENFORCE_COOKIE_AUTH", True)
             and request.method in ("POST", "PUT", "PATCH", "DELETE")
             and request.url.path.startswith("/api/")
             and request.url.path not in _csrf_exempt_paths
             and not is_bearer_auth
+            and not is_mobile_refresh
             and "access_token" in request.cookies
         ):
             cookie_csrf = request.cookies.get("csrf_token", "")

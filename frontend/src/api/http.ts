@@ -1,6 +1,7 @@
 const TOKEN_KEY = 'dc_access_token';
 const CLIENT_ID_KEY = 'dc_client_id';
 let _refreshInFlight: Promise<boolean> | null = null;
+let _memClientId: string | null = null;
 
 // Purge any legacy JS-readable JWT from localStorage; web sessions authenticate strictly via HttpOnly cookies.
 try {
@@ -24,15 +25,27 @@ export function setAuthToken(_token: string | null): void {
 }
 
 export function getClientId(): string {
-  let cid = localStorage.getItem(CLIENT_ID_KEY);
+  let cid: string | null = _memClientId;
+  if (!cid) {
+    try {
+      if (typeof localStorage !== 'undefined') cid = localStorage.getItem(CLIENT_ID_KEY);
+    } catch {
+      cid = null;
+    }
+  }
   if (!cid || !/^[A-Za-z0-9_-]{8,64}$/.test(cid)) {
-    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
-      cid = window.crypto.randomUUID();
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      cid = crypto.randomUUID();
     } else {
       cid = 'dc-' + Math.random().toString(16).slice(2, 10) + Date.now().toString(16);
     }
-    localStorage.setItem(CLIENT_ID_KEY, cid);
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(CLIENT_ID_KEY, cid);
+    } catch {
+      // restricted storage context; keep in-memory fallback
+    }
   }
+  _memClientId = cid;
   return cid;
 }
 

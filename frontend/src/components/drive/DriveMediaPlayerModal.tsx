@@ -60,6 +60,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
   const bannerTimerRef = useRef<number | null>(null);
   const playStartRef = useRef<number>(Date.now());
   const startupReportedRef = useRef<boolean>(false);
+  const lastRebufferReportRef = useRef<number>(0);
 
   const progressItemId = item ? `drive:${accountId}:${item.id}` : '';
   const isVid = item ? isDriveVideo(item) : false;
@@ -97,6 +98,7 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
     lastSavedRef.current = 0;
     playStartRef.current = Date.now();
     startupReportedRef.current = false;
+    lastRebufferReportRef.current = 0;
 
     // Parallel: prewarm head+EOF blocks in RAM + fetch signed URLs + look up saved resume position
     if (isDriveVideo(item)) {
@@ -502,17 +504,21 @@ export const DriveMediaPlayerModal: React.FC<DriveMediaPlayerModalProps> = ({
                   .catch(() => {});
               }
             }}
-            onWaiting={() => {
-              if (startupReportedRef.current) {
-                api
-                  .reportPlaybackTelemetry({
-                    video_id: `drive:${item.id}`,
-                    rebuffer_count: 1,
-                    quality: 'drive-direct',
-                    platform: 'web',
-                  })
-                  .catch(() => {});
-              }
+            onWaiting={(e) => {
+              const v = e.currentTarget;
+              if (!startupReportedRef.current || v.seeking || v.paused) return;
+              if (v.duration && Number.isFinite(v.duration) && v.currentTime >= v.duration - 1.5) return;
+              const now = Date.now();
+              if (now - lastRebufferReportRef.current < 5000) return;
+              lastRebufferReportRef.current = now;
+              api
+                .reportPlaybackTelemetry({
+                  video_id: `drive:${item.id}`,
+                  rebuffer_count: 1,
+                  quality: 'drive-direct',
+                  platform: 'web',
+                })
+                .catch(() => {});
             }}
             onError={() => {
               api

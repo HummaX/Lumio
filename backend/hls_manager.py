@@ -514,6 +514,8 @@ class HLSSessionManager:
             raise HTTPException(status_code=404, detail="HLS session not found or expired.")
 
         async with session.lock:
+            if self.sessions.get(clean_id) is not session:
+                raise HTTPException(status_code=404, detail="HLS session was closed.")
             await _stop_process(session.process)
             session.process = None
             _wipe_directory_contents(session.session_dir)

@@ -253,7 +253,7 @@ export const PlayerControlsBar: React.FC<PlayerControlsBarProps> = ({
           className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition text-[11px] font-mono ${
             settingsOpen || hasNonDefaultTrack
               ? 'bg-white/12 text-zinc-100 border border-white/25'
-              : 'hover:bg-white/15 text-slate-200'
+              : 'hover:bg-white/15 text-zinc-200'
           }`}
         >
           <SlidersHorizontal className="w-4 h-4" />

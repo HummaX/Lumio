@@ -736,7 +736,8 @@ class DownloadManager {
         if (!cur || cur.status === 'paused') return;
         const status = result && typeof result.status === 'number' ? result.status : 200;
         if (status < 200 || status >= 300) {
-          if (result?.uri) {
+          // Preserve partial file bytes on resumed downloads so transient HTTP errors (401/503) don't wipe progress
+          if (result?.uri && !resumeData && startOffset === 0) {
             await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
           }
           this.items = this.items.map((it) =>
@@ -968,6 +969,13 @@ class DownloadManager {
     }
     this.startingIds.add(id);
     this.stallRetries.delete(id);
+    // Transition out of 'paused' immediately so the post-await guard only aborts if the user re-pauses mid-resume
+    this.items = this.items.map((it) =>
+      it.id === id
+        ? { ...it, status: 'downloading', speedBps: 0, etaSeconds: 0, error: undefined }
+        : it
+    );
+    this.emit(false);
 
     try {
       let existingBytes = 0;
@@ -983,23 +991,28 @@ class DownloadManager {
       }
 
       if (existingBytes > 0 && cur.totalBytes > 0 && existingBytes >= cur.totalBytes) {
-        this.items = this.items.map((it) =>
-          it.id === id
-            ? {
-                ...it,
-                status: 'completed',
-                downloadedBytes: existingBytes,
-                totalBytes: Math.max(it.totalBytes, existingBytes),
-                speedBps: 0,
-                etaSeconds: 0,
-                resumeData: undefined,
-              }
-            : it
-        );
-        this.startingIds.delete(id);
-        this.emit(true);
-        this.promoteQueuedDownloads();
-        return;
+        const invalidReason = cur.fileUri ? await this.detectInvalidVideoFile(cur.fileUri, undefined, existingBytes) : null;
+        if (!invalidReason) {
+          this.items = this.items.map((it) =>
+            it.id === id
+              ? {
+                  ...it,
+                  status: 'completed',
+                  downloadedBytes: existingBytes,
+                  totalBytes: Math.max(it.totalBytes, existingBytes),
+                  speedBps: 0,
+                  etaSeconds: 0,
+                  resumeData: undefined,
+                }
+              : it
+          );
+          this.startingIds.delete(id);
+          this.emit(true);
+          this.autoBundleTranscriptForItem(id);
+          this.promoteQueuedDownloads();
+          return;
+        }
+        existingBytes = 0;
       }
 
       const reqHeaders = await this.buildRequestHeaders(cur.url, cur.headers);

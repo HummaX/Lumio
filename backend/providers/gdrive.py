@@ -610,7 +610,9 @@ class GoogleDriveProvider:
         lock = _FOLDER_CREATE_LOCKS.get(global_key)
         if lock is None:
             if len(_FOLDER_CREATE_LOCKS) > 512:
-                _FOLDER_CREATE_LOCKS.clear()
+                for k, lk in list(_FOLDER_CREATE_LOCKS.items()):
+                    if not lk.locked():
+                        _FOLDER_CREATE_LOCKS.pop(k, None)
             lock = asyncio.Lock()
             _FOLDER_CREATE_LOCKS[global_key] = lock
 

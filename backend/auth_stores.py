@@ -2,14 +2,12 @@
 
 import asyncio
 from collections import defaultdict
-from datetime import datetime, timedelta
-import hashlib
+from datetime import datetime
 import json
 import re
 import secrets
 import time
 from typing import Any, Dict, List, Optional
-import uuid
 
 from fastapi import Request
 
@@ -78,7 +76,7 @@ class LoginRateLimiter:
             key = f"dc:rl:{bucket}:{client_ip}"
             try:
                 cnt = await self._redis.incr(key)
-                if cnt == 1:
+                if cnt == 1 or (await self._redis.ttl(key)) < 0:
                     await self._redis.expire(key, self.window_seconds)
             except Exception:
                 pass
@@ -192,18 +190,20 @@ class RefreshTokenStore:
                     pipe.get(key)
                     pipe.delete(key)
                     val, _ = await pipe.execute()
-                    self._active.pop(jti, None)
-                    if rt_col is not None:
-                        try:
-                            await rt_col.delete_one({"jti": jti})
-                        except Exception:
-                            pass
-                    elif self._repo is not None:
-                        tokens = await self._load_repo_tokens()
-                        if jti in tokens:
-                            tokens.pop(jti, None)
-                            await self._save_repo_tokens(tokens)
-                    return bool(val)
+                    if val:
+                        self._active.pop(jti, None)
+                        if rt_col is not None:
+                            try:
+                                await rt_col.delete_one({"jti": jti})
+                            except Exception:
+                                pass
+                        elif self._repo is not None:
+                            tokens = await self._load_repo_tokens()
+                            if jti in tokens:
+                                tokens.pop(jti, None)
+                                await self._save_repo_tokens(tokens)
+                        return True
+                    # Redis miss (e.g. Redis restart/flush): fall through to MongoDB/memory fallback
                 except Exception:
                     pass
             exp_ts = self._active.pop(jti, None)
@@ -309,6 +309,15 @@ class DeviceSessionStore:
         self._sessions: Dict[str, Dict[str, Any]] = {}
         self._revoked: Dict[str, float] = {}
         self._revoked_synced_at: float = 0.0
+        self._lock: Optional[asyncio.Lock] = None
+        self._lock_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._lock_loop is not loop:
+            self._lock = asyncio.Lock()
+            self._lock_loop = loop
+        return self._lock
 
     def attach_redis(self, redis_client: Any) -> None:
         self._redis = redis_client
@@ -548,83 +557,102 @@ class DeviceSessionStore:
                 "exp_ts": exp_ts,
             }
 
-        existing_all = await self._load_all_active_docs()
-        matched_docs: List[Dict[str, Any]] = []
-        for sid, prev in existing_all.items():
-            if str(prev.get("username") or "").strip().lower() != clean_user:
-                continue
-            if sid == session_id or self._matches_device(
-                prev,
-                device_id=clean_did,
-                platform=clean_platform,
-                device_label=clean_label,
-            ):
-                matched_docs.append(prev)
+        async with self._get_lock():
+            existing_all = await self._load_all_active_docs()
+            matched_docs: List[Dict[str, Any]] = []
+            for sid, prev in existing_all.items():
+                if str(prev.get("username") or "").strip().lower() != clean_user:
+                    continue
+                if sid == session_id or self._matches_device(
+                    prev,
+                    device_id=clean_did,
+                    platform=clean_platform,
+                    device_label=clean_label,
+                ):
+                    matched_docs.append(prev)
 
-        created_candidates = [str(d.get("created_at") or "") for d in matched_docs if d.get("created_at")]
-        earliest_created = min(created_candidates) if created_candidates else now_iso
+            created_candidates = [str(d.get("created_at") or "") for d in matched_docs if d.get("created_at")]
+            earliest_created = min(created_candidates) if created_candidates else now_iso
 
-        prior_ips: List[str] = []
-        prior_logins = 0
-        superseded_sids: List[str] = []
-        for prev in matched_docs:
-            prior_logins += max(1, int(prev.get("login_count") or 1))
-            if isinstance(prev.get("ip_history"), list):
-                prior_ips.extend(str(x) for x in prev["ip_history"])
-            if prev.get("ip"):
-                prior_ips.append(str(prev["ip"]))
-            if not clean_did and prev.get("device_id"):
-                clean_did = str(prev["device_id"])[:64]
-            prev_sid = str(prev.get("session_id") or "")
-            if prev_sid and prev_sid != session_id:
-                superseded_sids.append(prev_sid)
-                if prev.get("refresh_jti"):
+            prior_ips: List[str] = []
+            prior_logins = 0
+            superseded_sids: List[str] = []
+            for prev in matched_docs:
+                prior_logins += max(1, int(prev.get("login_count") or 1))
+                if isinstance(prev.get("ip_history"), list):
+                    prior_ips.extend(str(x) for x in prev["ip_history"])
+                if prev.get("ip"):
+                    prior_ips.append(str(prev["ip"]))
+                if not clean_did and prev.get("device_id"):
+                    clean_did = str(prev["device_id"])[:64]
+                prev_sid = str(prev.get("session_id") or "")
+                if prev_sid and prev_sid != session_id:
+                    superseded_sids.append(prev_sid)
+                    if prev.get("refresh_jti"):
+                        await refresh_token_store.revoke(str(prev["refresh_jti"]))
+                elif prev_sid == session_id and increment_login and prev.get("refresh_jti") and prev.get("refresh_jti") != refresh_jti:
                     await refresh_token_store.revoke(str(prev["refresh_jti"]))
-            elif prev_sid == session_id and increment_login and prev.get("refresh_jti") and prev.get("refresh_jti") != refresh_jti:
-                await refresh_token_store.revoke(str(prev["refresh_jti"]))
 
-        login_count = prior_logins + (1 if (increment_login or prior_logins == 0) else 0)
-        ip_history = _merge_ip_history(prior_ips, ip)
+            login_count = prior_logins + (1 if (increment_login or prior_logins == 0) else 0)
+            ip_history = _merge_ip_history(prior_ips, ip)
 
-        doc: Dict[str, Any] = {
-            "session_id": session_id,
-            "device_id": clean_did,
-            "username": username,
-            "role": role,
-            "device_label": clean_label,
-            "platform": clean_platform,
-            "ip": ip or "unknown",
-            "ip_history": ip_history,
-            "login_count": max(1, login_count),
-            "refresh_jti": refresh_jti,
-            "created_at": earliest_created,
-            "last_seen": now_iso,
-            "exp_ts": exp_ts,
-        }
+            doc: Dict[str, Any] = {
+                "session_id": session_id,
+                "device_id": clean_did,
+                "username": username,
+                "role": role,
+                "device_label": clean_label,
+                "platform": clean_platform,
+                "ip": ip or "unknown",
+                "ip_history": ip_history,
+                "login_count": max(1, login_count),
+                "refresh_jti": refresh_jti,
+                "created_at": earliest_created,
+                "last_seen": now_iso,
+                "exp_ts": exp_ts,
+            }
 
-        for old_sid in superseded_sids:
-            self._sessions.pop(old_sid, None)
-        self._sessions[session_id] = doc
-        self._revoked.pop(session_id, None)
-
-        if self._redis is not None:
-            try:
-                for old_sid in superseded_sids:
-                    await self._redis.delete(f"dc:sess:{old_sid}")
-                    await self._redis.srem("dc:sess_ids", old_sid)
-                await self._redis.set(f"dc:sess:{session_id}", json.dumps(doc), ex=max(60, int(ttl_seconds)))
-                await self._redis.sadd("dc:sess_ids", session_id)
-                await self._redis.delete(f"dc:sess_revoked:{session_id}")
-            except Exception:
-                pass
-        if self._repo is not None:
-            sessions, revoked = await self._load_repo_state()
             for old_sid in superseded_sids:
-                sessions.pop(old_sid, None)
-            sessions[session_id] = doc
-            revoked.pop(session_id, None)
-            await self._save_repo_state(sessions, revoked)
-        return doc
+                self._sessions.pop(old_sid, None)
+            self._sessions[session_id] = doc
+            self._revoked.pop(session_id, None)
+
+            if self._redis is not None:
+                try:
+                    for old_sid in superseded_sids:
+                        await self._redis.delete(f"dc:sess:{old_sid}")
+                        await self._redis.srem("dc:sess_ids", old_sid)
+                    await self._redis.set(f"dc:sess:{session_id}", json.dumps(doc), ex=max(60, int(ttl_seconds)))
+                    await self._redis.sadd("dc:sess_ids", session_id)
+                    await self._redis.delete(f"dc:sess_revoked:{session_id}")
+                except Exception:
+                    pass
+            if self._repo is not None:
+                ds_col = getattr(self._repo, "device_sessions_col", None)
+                if ds_col is not None:
+                    try:
+                        payload = dict(doc)
+                        payload["session_id"] = session_id
+                        payload["revoked"] = False
+                        payload["expires_at"] = datetime.utcfromtimestamp(exp_ts)
+                        await ds_col.replace_one({"session_id": session_id}, payload, upsert=True)
+                        if superseded_sids:
+                            await ds_col.delete_many({"session_id": {"$in": superseded_sids}})
+                    except Exception:
+                        sessions, revoked = await self._load_repo_state()
+                        for old_sid in superseded_sids:
+                            sessions.pop(old_sid, None)
+                        sessions[session_id] = doc
+                        revoked.pop(session_id, None)
+                        await self._save_repo_state(sessions, revoked)
+                else:
+                    sessions, revoked = await self._load_repo_state()
+                    for old_sid in superseded_sids:
+                        sessions.pop(old_sid, None)
+                    sessions[session_id] = doc
+                    revoked.pop(session_id, None)
+                    await self._save_repo_state(sessions, revoked)
+            return doc
 
     async def get(self, session_id: str) -> Optional[Dict[str, Any]]:
         if not session_id:
@@ -855,30 +883,55 @@ class DeviceSessionStore:
     async def revoke(self, session_id: str) -> bool:
         if not session_id:
             return False
-        doc = await self.get(session_id)
-        existed = doc is not None or session_id in self._sessions
-        if doc and doc.get("refresh_jti"):
-            await refresh_token_store.revoke(str(doc["refresh_jti"]))
-        self._sessions.pop(session_id, None)
-        ttl = max(3600, settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
-        rev_exp = time.time() + ttl
-        self._revoked[session_id] = rev_exp
-        if self._redis is not None:
-            try:
-                await self._redis.delete(f"dc:sess:{session_id}")
-                await self._redis.srem("dc:sess_ids", session_id)
-                await self._redis.set(f"dc:sess_revoked:{session_id}", "1", ex=ttl)
-            except Exception:
-                pass
-        if self._repo is not None:
-            sessions, revoked = await self._load_repo_state()
-            if session_id in sessions:
-                existed = True
-                sessions.pop(session_id, None)
-            revoked[session_id] = rev_exp
-            await self._save_repo_state(sessions, revoked)
-        self._revoked_synced_at = time.time()
-        return existed
+        async with self._get_lock():
+            doc = await self.get(session_id)
+            existed = doc is not None or session_id in self._sessions
+            if doc and doc.get("refresh_jti"):
+                await refresh_token_store.revoke(str(doc["refresh_jti"]))
+            self._sessions.pop(session_id, None)
+            ttl = max(3600, settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60)
+            rev_exp = time.time() + ttl
+            self._revoked[session_id] = rev_exp
+            if self._redis is not None:
+                try:
+                    await self._redis.delete(f"dc:sess:{session_id}")
+                    await self._redis.srem("dc:sess_ids", session_id)
+                    await self._redis.set(f"dc:sess_revoked:{session_id}", "1", ex=ttl)
+                except Exception:
+                    pass
+            if self._repo is not None:
+                ds_col = getattr(self._repo, "device_sessions_col", None)
+                if ds_col is not None:
+                    try:
+                        existing = await ds_col.find_one({"session_id": session_id, "revoked": {"$ne": True}})
+                        if existing is not None:
+                            existed = True
+                        await ds_col.replace_one(
+                            {"session_id": session_id},
+                            {
+                                "session_id": session_id,
+                                "revoked": True,
+                                "exp_ts": rev_exp,
+                                "expires_at": datetime.utcfromtimestamp(rev_exp),
+                            },
+                            upsert=True,
+                        )
+                    except Exception:
+                        sessions, revoked = await self._load_repo_state()
+                        if session_id in sessions:
+                            existed = True
+                            sessions.pop(session_id, None)
+                        revoked[session_id] = rev_exp
+                        await self._save_repo_state(sessions, revoked)
+                else:
+                    sessions, revoked = await self._load_repo_state()
+                    if session_id in sessions:
+                        existed = True
+                        sessions.pop(session_id, None)
+                    revoked[session_id] = rev_exp
+                    await self._save_repo_state(sessions, revoked)
+            self._revoked_synced_at = time.time()
+            return existed
 
     async def revoke_all_for_user(self, username: str) -> int:
         clean = str(username or "").strip().lower()

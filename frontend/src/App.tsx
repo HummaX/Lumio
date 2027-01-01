@@ -705,7 +705,9 @@ const AppContent: React.FC<AppContentProps> = ({
         !isAdminRoute &&
         !isVaultRoute &&
         !isDocsRoute &&
+        !isDriveRoute &&
         !activePlayerVideo &&
+        !activeDriveResume &&
         !confirmState.isOpen &&
         !devicesModalOpen
       ) {
@@ -722,7 +724,9 @@ const AppContent: React.FC<AppContentProps> = ({
         !isAdminRoute &&
         !isVaultRoute &&
         !isDocsRoute &&
+        !isDriveRoute &&
         !activePlayerVideo &&
+        !activeDriveResume &&
         !confirmState.isOpen &&
         !devicesModalOpen
       ) {
@@ -749,7 +753,10 @@ const AppContent: React.FC<AppContentProps> = ({
   }, [
     isAdminRoute,
     isVaultRoute,
+    isDocsRoute,
+    isDriveRoute,
     activePlayerVideo,
+    activeDriveResume,
     confirmState.isOpen,
     devicesModalOpen,
     isCmdOpen,
@@ -761,9 +768,9 @@ const AppContent: React.FC<AppContentProps> = ({
     inspectedVideo,
   ]);
 
-  // Global Window Drag-and-Drop Overlay (disabled on admin, vault, non-upload roles, or open upload modals)
+  // Global Window Drag-and-Drop Overlay (disabled on admin, vault, docs, drive, non-upload roles, or open modals)
   useEffect(() => {
-    if (!user || !canUploads || isAdminRoute || isVaultRoute || isDocsRoute || isSourcesOpen || isDriveOpen || Boolean(activePlayerVideo)) {
+    if (!user || !canUploads || isAdminRoute || isVaultRoute || isDocsRoute || isDriveRoute || isSourcesOpen || isDriveOpen || Boolean(activePlayerVideo)) {
       dragDepthRef.current = 0;
       setDraggingFiles(false);
       return;
@@ -803,7 +810,7 @@ const AppContent: React.FC<AppContentProps> = ({
       window.removeEventListener('dragover', onOver);
       window.removeEventListener('drop', onDrop);
     };
-  }, [user, canUploads, isAdminRoute, isVaultRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, uploadFiles, currentFolder]);
+  }, [user, canUploads, isAdminRoute, isVaultRoute, isDocsRoute, isDriveRoute, isSourcesOpen, isDriveOpen, activePlayerVideo, uploadFiles, currentFolder]);
 
   // Vault live summary metrics (computed before vaultFilter so counts stay accurate)
   const vaultStats = useMemo(() => {
@@ -1729,7 +1736,7 @@ const AppContent: React.FC<AppContentProps> = ({
       <ConnectedTransfersDrawer
         onPlayVideo={(vid) => {
           const match = allMainVideos.find((v) => v.video_id === vid);
-          if (match) handlePlay(match);
+          handlePlay(match || ({ video_id: vid, title: '', status: 'LOCAL_READY' } as VideoItem));
         }}
       />
 

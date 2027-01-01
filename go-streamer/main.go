@@ -1005,14 +1005,14 @@ func (s *streamerServer) handleAudioStream(w http.ResponseWriter, r *http.Reques
 	}
 	safePath, err := safePathWithin(res.LocalPath, s.cfg.StorageDir)
 	if err != nil {
-		s.cache.delete(resolveCacheKey("video", videoID, auth, 0, ""))
+		s.cache.delete(resolveCacheKey("audio", videoID, auth, trackIdx, ""))
 		s.fallbackProxy(w, r)
 		return
 	}
 	if st, statErr := os.Stat(safePath); statErr != nil || st.IsDir() {
 		// Local file was evicted/removed (e.g., 85% Auto-Evict Guard -> REMOTE_ONLY):
 		// drop stale resolveCache entry and seamlessly fall back to FastAPI cloud streaming.
-		s.cache.delete(resolveCacheKey("video", videoID, auth, 0, ""))
+		s.cache.delete(resolveCacheKey("audio", videoID, auth, trackIdx, ""))
 		s.fallbackProxy(w, r)
 		return
 	}

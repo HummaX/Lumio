@@ -281,7 +281,6 @@ export const AudioSubtitlesOverlay: React.FC<AudioSubtitlesOverlayProps> = ({
                   key={`sub-${sub.index}`}
                   onPress={() => {
                     onSelectSubtitleTrack(sub.index);
-                    if (selectedAiSubtitleId) onSelectAiSubtitleTrack?.(null);
                   }}
                   style={[styles.qualityRow, active && styles.qualityRowActive]}
                 >

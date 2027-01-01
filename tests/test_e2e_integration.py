@@ -41,7 +41,7 @@ class RepositoryContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(vid["title"], "Persist Movie.mp4")
         self.assertEqual(vid["last_position_seconds"], 42.5)
 
-        items, total = await repo.list_videos(search="Persist")
+        items, total = await repo.list_videos(search="Persist", include_hidden=True)
         self.assertEqual(total, 1)
         self.assertEqual(items[0]["video_id"], "vid-persist-1")
 
@@ -90,9 +90,10 @@ class EndToEndAppIntegrationTests(unittest.TestCase):
         )
 
         with TestClient(app) as client:
-            # 1. Root UI and static JS load
-            self.assertEqual(client.get("/").status_code, 200)
-            self.assertEqual(client.get("/static/app.js").status_code, 200)
+            # 1. Root SPA UI loads cleanly
+            root_res = client.get("/")
+            self.assertEqual(root_res.status_code, 200)
+            self.assertIn("text/html", root_res.headers.get("content-type", ""))
 
             # 2. Health endpoint reports repository & storage
             health = client.get("/api/health").json()

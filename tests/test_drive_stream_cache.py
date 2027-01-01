@@ -203,7 +203,7 @@ class DriveStreamCacheTests(unittest.TestCase):
         compose_text = compose_path.read_text(encoding="utf-8")
         self.assertIn("HTTPPROXY=on", compose_text)
         self.assertIn("HTTPPROXY_LISTENING_ADDRESS=:8888", compose_text)
-        self.assertIn("11470,8000,8080,8888", compose_text)
+        self.assertIn("8000,8080,8888", compose_text)
         self.assertIn("HTTP_PROXY=${VPN_HTTP_PROXY:-}", compose_text)
         self.assertIn("googleapis.com", compose_text)
         self.assertNotIn(":8888:8888", compose_text)

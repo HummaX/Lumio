@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Animated, AppState, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Animated, AppState, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
 import { ArrowDownToLine, Cloud, Compass, Flame, Globe, House, Play, X } from 'lucide-react-native';
@@ -144,6 +144,54 @@ const FloatingToast: React.FC<{ text: string; hasMiniPlayer: boolean }> = ({ tex
   );
 };
 
+const DownloadCloudPromptBar: React.FC<{
+  title: string;
+  saving: boolean;
+  hasMiniPlayer: boolean;
+  onSave: () => void;
+  onDismiss: () => void;
+}> = ({ title, saving, hasMiniPlayer, onSave, onDismiss }) => {
+  const insets = useAndroidSafeInsets();
+  return (
+    <View
+      style={[
+        styles.dlCloudBar,
+        { bottom: insets.bottom + (hasMiniPlayer ? 148 : 84) },
+      ]}
+    >
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={styles.dlCloudEyebrow}>DOWNLOADING TO PHONE</Text>
+        <Text numberOfLines={1} style={styles.dlCloudTitle}>
+          {title}
+        </Text>
+      </View>
+      <TouchableOpacity
+        disabled={saving}
+        onPress={onSave}
+        activeOpacity={0.85}
+        style={styles.dlCloudBtn}
+      >
+        {saving ? (
+          <ActivityIndicator size="small" color="#090a0c" />
+        ) : (
+          <Cloud size={13} color="#090a0c" />
+        )}
+        <Text style={styles.dlCloudBtnText}>
+          {saving ? 'Saving...' : 'Save to Cloud'}
+        </Text>
+      </TouchableOpacity>
+      <TouchableOpacity
+        onPress={onDismiss}
+        hitSlop={8}
+        style={styles.readyDismissBtn}
+        accessibilityLabel="Dismiss download banner"
+      >
+        <X size={15} color="#a1a1aa" />
+      </TouchableOpacity>
+    </View>
+  );
+};
+
 const RootSafeShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const insets = useAndroidSafeInsets();
   return (
@@ -279,6 +327,7 @@ export default function App() {
     setPlayerRequest(null);
     setMinimizedPlayer(null);
     setReadyBanner(null);
+    setDownloadCloudPrompt(null);
     setUpdateModalOpen(false);
     setAppUpdate(null);
     setExternalBrowserNav(null);
@@ -316,12 +365,12 @@ export default function App() {
   const launchVideoById = useCallback(async (videoId: string, fallbackTitle?: string) => {
     try {
       const serverBase = getServerUrl();
-      const [found, mediaListRes] = await Promise.all([
-        api.getMediaItem(videoId).catch(() => null),
-        api.listMedia({ page: 1, limit: 100 }).catch(() => ({ items: [] as VideoItem[] })),
-      ]);
-      const list = mediaListRes.items || [];
-      const resolved = found || list.find((v) => v.video_id === videoId);
+      const found = await api.getMediaItem(videoId).catch(() => null);
+      let resolved = found;
+      if (!resolved) {
+        const mediaListRes = await api.listMedia({ page: 1, limit: 100 }).catch(() => ({ items: [] as VideoItem[] }));
+        resolved = (mediaListRes.items || []).find((v) => v.video_id === videoId) || null;
+      }
       if (resolved) {
         const isCloudStream =
           resolved.status === 'REMOTE_ONLY' ||
@@ -679,6 +728,7 @@ export default function App() {
                 <View style={activeTab === 'rg' ? { flex: 1 } : { display: 'none' }}>
                   <RGScreen
                     isActive={activeTab === 'rg' && !playerRequest && !vaultOpen}
+                    canVault={canVault}
                     onOpenBrowserUrl={handleOpenBrowserUrl}
                     onLaunchPlayer={launchPlayerClean}
                     onStartDownload={handleStartPhoneDownload}
@@ -937,43 +987,14 @@ export default function App() {
         )}
 
         {/* Instant Save-to-Cloud Action Bar when a phone download starts */}
-        {downloadCloudPrompt && !playerRequest && (
-          <View
-            style={[
-              styles.dlCloudBar,
-              { bottom: minimizedPlayer ? 142 : 82 },
-            ]}
-          >
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.dlCloudEyebrow}>DOWNLOADING TO PHONE</Text>
-              <Text numberOfLines={1} style={styles.dlCloudTitle}>
-                {downloadCloudPrompt.title}
-              </Text>
-            </View>
-            <TouchableOpacity
-              disabled={downloadCloudPrompt.saving}
-              onPress={handleSavePromptToCloud}
-              activeOpacity={0.85}
-              style={styles.dlCloudBtn}
-            >
-              {downloadCloudPrompt.saving ? (
-                <ActivityIndicator size="small" color="#090a0c" />
-              ) : (
-                <Cloud size={13} color="#090a0c" />
-              )}
-              <Text style={styles.dlCloudBtnText}>
-                {downloadCloudPrompt.saving ? 'Saving...' : 'Save to Cloud'}
-              </Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setDownloadCloudPrompt(null)}
-              hitSlop={8}
-              style={styles.readyDismissBtn}
-              accessibilityLabel="Dismiss download banner"
-            >
-              <X size={15} color="#a1a1aa" />
-            </TouchableOpacity>
-          </View>
+        {user && downloadCloudPrompt && !playerRequest && (
+          <DownloadCloudPromptBar
+            title={downloadCloudPrompt.title}
+            saving={Boolean(downloadCloudPrompt.saving)}
+            hasMiniPlayer={Boolean(minimizedPlayer)}
+            onSave={handleSavePromptToCloud}
+            onDismiss={() => setDownloadCloudPrompt(null)}
+          />
         )}
 
         {/* Subtle Floating Toast */}

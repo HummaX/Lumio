@@ -149,7 +149,6 @@ const CinemaScreenInner: React.FC<CinemaScreenProps> = ({
           initialNumToRender={8}
           maxToRenderPerBatch={8}
           windowSize={5}
-          removeClippedSubviews
           refreshControl={
             <RefreshControl
               refreshing={lib.refreshing}

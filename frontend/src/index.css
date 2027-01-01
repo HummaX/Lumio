@@ -489,13 +489,16 @@ html[data-theme="light"] .dc-on-dark :is(input, select, textarea) {
   color: #f4f6f8 !important;
   border-color: rgba(255, 255, 255, 0.18) !important;
 }
-html[data-theme="light"] .dc-on-dark :is(.text-white, [class*="text-white/"], .text-neutral-100, .text-neutral-200, .text-zinc-100, .text-zinc-200, .text-stone-100, .text-stone-200) {
+html[data-theme="light"] .dc-on-dark :is(.text-white, [class*="text-white/"], .text-neutral-100, .text-neutral-200, .text-zinc-100, .text-zinc-200, .text-stone-100, .text-stone-200, .text-slate-100, .text-slate-200),
+html[data-theme="light"] .dc-spotlight-hero :is(.text-white, [class*="text-white/"], .text-neutral-100, .text-neutral-200, .text-zinc-100, .text-zinc-200, .text-stone-100, .text-stone-200, .text-slate-100, .text-slate-200) {
   color: #f4f6f8 !important;
 }
-html[data-theme="light"] .dc-on-dark :is(.text-neutral-300, .text-zinc-300, .text-stone-300) {
+html[data-theme="light"] .dc-on-dark :is(.text-neutral-300, .text-zinc-300, .text-stone-300, .text-slate-300),
+html[data-theme="light"] .dc-spotlight-hero :is(.text-neutral-300, .text-zinc-300, .text-stone-300, .text-slate-300) {
   color: #d1d5db !important;
 }
-html[data-theme="light"] .dc-on-dark :is(.text-neutral-400, .text-neutral-500, .text-zinc-400, .text-stone-400) {
+html[data-theme="light"] .dc-on-dark :is(.text-neutral-400, .text-neutral-500, .text-zinc-400, .text-stone-400, .text-slate-400, .text-slate-500),
+html[data-theme="light"] .dc-spotlight-hero :is(.text-neutral-400, .text-neutral-500, .text-zinc-400, .text-stone-400, .text-slate-400, .text-slate-500) {
   color: #9ca3af !important;
 }
 html[data-theme="light"] .dc-on-dark :is(.text-sky-200, .text-sky-300, .text-sky-400, .text-cyan-200, .text-cyan-300) {
@@ -562,10 +565,10 @@ html[data-theme="light"] .dc-theater-player {
   background-color: #000000 !important;
   color: #f4f6f8 !important;
 }
-html[data-theme="light"] .dc-theater-player :is(.text-white, .text-neutral-100, .text-neutral-200, .text-neutral-300, .text-zinc-100, .text-zinc-200, .text-zinc-300, .text-stone-100, .text-stone-200, .text-stone-300) {
+html[data-theme="light"] .dc-theater-player :is(.text-white, .text-neutral-100, .text-neutral-200, .text-neutral-300, .text-zinc-100, .text-zinc-200, .text-zinc-300, .text-stone-100, .text-stone-200, .text-stone-300, .text-slate-100, .text-slate-200, .text-slate-300) {
   color: #f4f6f8 !important;
 }
-html[data-theme="light"] .dc-theater-player :is(.text-neutral-400, .text-neutral-500, .text-zinc-400, .text-stone-400) {
+html[data-theme="light"] .dc-theater-player :is(.text-neutral-400, .text-neutral-500, .text-zinc-400, .text-stone-400, .text-slate-400) {
   color: #9ca3af !important;
 }
 html[data-theme="light"] .dc-theater-player :is(.text-sky-200, .text-sky-300, .text-cyan-200, .text-cyan-300) {

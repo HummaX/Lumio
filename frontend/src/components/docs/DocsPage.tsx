@@ -78,7 +78,7 @@ export const DocsPage: React.FC<DocsPageProps> = ({
   onToggleTheme,
   onBackToCinema,
   onNavigateAdmin,
-  onNotify,
+  onNotify: _onNotify,
 }) => {
   const [activeView, setActiveView] = useState<DocsTab>(initialTab);
   const [activeGuideId, setActiveGuideId] = useState<string>('architecture');
@@ -150,7 +150,6 @@ export const DocsPage: React.FC<DocsPageProps> = ({
     if (type === 'success') toast.success(msg);
     else if (type === 'error') toast.error(msg);
     else toast.info(msg);
-    onNotify?.(msg, type);
   };
 
   return (
@@ -166,7 +165,7 @@ export const DocsPage: React.FC<DocsPageProps> = ({
         {/* Unified Sticky Top Bar */}
         <header className="sticky top-0 z-40 dc-docs-topbar">
           <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-6 min-w-0">
+            <div className="flex items-center gap-3 lg:gap-5 min-w-0">
               <a
                 href="/"
                 onClick={(e) => {
@@ -182,13 +181,13 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                   <span className="dc-docs-heading text-[15px] font-bold tracking-tight text-white">
                     Lumio
                   </span>
-                  <span className="hidden md:inline-block text-[11px] font-medium px-2 py-0.5 rounded-md dc-docs-panel text-zinc-400">
+                  <span className="hidden xl:inline-block text-[11px] font-medium px-2 py-0.5 rounded-md dc-docs-panel text-zinc-400 whitespace-nowrap">
                     Docs &amp; Plan
                   </span>
                 </div>
               </a>
 
-              <nav className="hidden sm:flex items-center gap-1 h-14">
+              <nav className="hidden sm:flex items-center gap-0.5 lg:gap-1 h-14 shrink-0">
                 {([
                   { id: 'guide', label: 'Guide', Icon: BookOpen },
                   { id: 'api', label: 'API Workbench', count: String(totalEndpoints), Icon: Code2 },
@@ -200,7 +199,7 @@ export const DocsPage: React.FC<DocsPageProps> = ({
                       key={tab.id}
                       type="button"
                       onClick={() => switchTab(tab.id)}
-                      className={`relative h-14 px-3.5 inline-flex items-center gap-2 text-[13px] font-semibold transition ${
+                      className={`relative h-14 px-2.5 lg:px-3.5 inline-flex items-center gap-1.5 text-[12.5px] lg:text-[13px] font-semibold whitespace-nowrap shrink-0 transition ${
                         active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >

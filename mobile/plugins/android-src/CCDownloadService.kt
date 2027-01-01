@@ -25,7 +25,7 @@ class CCDownloadService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_UPDATE
-        if (action == ACTION_STOP) {
+        if (action == ACTION_STOP || !desiredActive) {
             // Satisfy Android O+ startForegroundService() contract even if ACTION_STOP arrived first
             if (!isForeground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 try {
@@ -224,6 +224,9 @@ class CCDownloadService : Service() {
     companion object {
         @Volatile
         private var activeInstance: CCDownloadService? = null
+
+        @Volatile
+        var desiredActive: Boolean = false
 
         fun updateIfRunning(count: Int, title: String, progress: Int, detail: String): Boolean {
             val svc = activeInstance ?: return false

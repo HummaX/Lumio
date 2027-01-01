@@ -413,6 +413,12 @@ export const VaultSplitWallView: React.FC<{
   const wallVideoIds = useMemo(() => visibleSlots.map((v) => v.video_id), [visibleSlots]);
   const { urls: wallSignedUrls, refreshUrl: refreshWallUrl } = useSignedMediaUrls(wallVideoIds);
 
+  useEffect(() => {
+    if (activeAudioIdx !== null && activeAudioIdx >= visibleSlots.length) {
+      setActiveAudioIdx(null);
+    }
+  }, [activeAudioIdx, visibleSlots.length]);
+
   if (playable.length === 0) {
     return (
       <div className="dc-vault-command rounded-2xl p-12 text-center space-y-3">

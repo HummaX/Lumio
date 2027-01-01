@@ -610,9 +610,10 @@ export const VaultPage: React.FC<VaultPageProps> = ({
                 type="button"
                 disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
                 onClick={async () => {
-                  const ids = Array.from(vaultSelectedIds);
+                  const ids = filteredVideos
+                    .filter((v) => vaultSelectedIds.has(v.video_id))
+                    .map((v) => v.video_id);
                   if (ids.length === 0) return;
-                  setVaultBulkBusy('mainweb');
                   let moved = 0;
                   for (const id of ids) {
                     try {
@@ -636,7 +637,9 @@ export const VaultPage: React.FC<VaultPageProps> = ({
                 type="button"
                 disabled={vaultSelectedIds.size === 0 || Boolean(vaultBulkBusy)}
                 onClick={async () => {
-                  const ids = Array.from(vaultSelectedIds);
+                  const ids = filteredVideos
+                    .filter((v) => vaultSelectedIds.has(v.video_id))
+                    .map((v) => v.video_id);
                   if (ids.length === 0) return;
                   const ok = await requestConfirm({
                     title: 'Delete Selected Vault Videos',
@@ -850,7 +853,7 @@ export const VaultPage: React.FC<VaultPageProps> = ({
         compactBottom
         onPlayVideo={(vid) => {
           const match = allVideos.find((v) => v.video_id === vid) || allMainVideos.find((v) => v.video_id === vid);
-          if (match) onPlay(match);
+          onPlay(match || ({ video_id: vid, title: '', status: 'LOCAL_READY', is_hidden: true } as VideoItem));
         }}
       />
 

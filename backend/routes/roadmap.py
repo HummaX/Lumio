@@ -1,5 +1,6 @@
 """Interactive 1-Year Product Roadmap API — persisted custom items, status overrides, votes, and comments."""
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 import uuid
@@ -18,6 +19,18 @@ router = APIRouter(prefix="/api/roadmap", tags=["roadmap"])
 
 ROADMAP_META_SETTING_KEY = "roadmap_meta_v1"
 ROADMAP_COMMENTS_FALLBACK_KEY = "roadmap_comments_fallback_v1"
+
+_META_LOCK: Optional[asyncio.Lock] = None
+_META_LOCK_LOOP: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _get_meta_lock() -> asyncio.Lock:
+    global _META_LOCK, _META_LOCK_LOOP
+    loop = asyncio.get_running_loop()
+    if _META_LOCK is None or _META_LOCK_LOOP is not loop:
+        _META_LOCK = asyncio.Lock()
+        _META_LOCK_LOOP = loop
+    return _META_LOCK
 
 VALID_QUARTERS = {"Q1", "Q2", "Q3", "Q4"}
 VALID_TYPES = {"feature", "upgrade", "migration"}
@@ -211,7 +224,6 @@ async def create_roadmap_item(
         raise HTTPException(status_code=400, detail=f"Invalid status. Must be one of {sorted(VALID_STATUSES)}.")
 
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    meta = await _load_meta(repo)
     deliverables = [d.strip() for d in (payload.deliverables or []) if str(d).strip()][:25]
     item = {
         "id": f"custom-{uuid.uuid4().hex[:10]}",
@@ -228,8 +240,10 @@ async def create_roadmap_item(
         "created_by": str(admin_user.get("username") or "admin"),
         "created_at": _now_iso(),
     }
-    meta["custom_items"].insert(0, item)
-    await _save_meta(repo, meta)
+    async with _get_meta_lock():
+        meta = await _load_meta(repo)
+        meta["custom_items"].insert(0, item)
+        await _save_meta(repo, meta)
     return {"item": item}
 
 
@@ -284,21 +298,22 @@ async def update_roadmap_item(
 
     patch["updated_at"] = _now_iso()
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    meta = await _load_meta(repo)
+    async with _get_meta_lock():
+        meta = await _load_meta(repo)
 
-    # Update custom item directly if it's custom; otherwise save override for seeded roadmap item
-    matched_custom = False
-    for idx, ci in enumerate(meta["custom_items"]):
-        if str(ci.get("id")) == clean_id:
-            meta["custom_items"][idx] = {**ci, **patch}
-            matched_custom = True
-            break
-    if not matched_custom:
-        existing_override = dict(meta["overrides"].get(clean_id) or {})
-        existing_override.update(patch)
-        meta["overrides"][clean_id] = existing_override
+        # Update custom item directly if it's custom; otherwise save override for seeded roadmap item
+        matched_custom = False
+        for idx, ci in enumerate(meta["custom_items"]):
+            if str(ci.get("id")) == clean_id:
+                meta["custom_items"][idx] = {**ci, **patch}
+                matched_custom = True
+                break
+        if not matched_custom:
+            existing_override = dict(meta["overrides"].get(clean_id) or {})
+            existing_override.update(patch)
+            meta["overrides"][clean_id] = existing_override
 
-    await _save_meta(repo, meta)
+        await _save_meta(repo, meta)
     return {"item_id": clean_id, "updated": patch}
 
 
@@ -311,13 +326,14 @@ async def delete_roadmap_item(
     """Delete a custom roadmap item and its comments (Admin only)."""
     clean_id = item_id.strip()[:80]
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    meta = await _load_meta(repo)
-    before = len(meta["custom_items"])
-    meta["custom_items"] = [ci for ci in meta["custom_items"] if str(ci.get("id")) != clean_id]
-    if len(meta["custom_items"]) == before:
-        raise HTTPException(status_code=404, detail="Custom roadmap item not found.")
-    meta["votes"].pop(clean_id, None)
-    await _save_meta(repo, meta)
+    async with _get_meta_lock():
+        meta = await _load_meta(repo)
+        before = len(meta["custom_items"])
+        meta["custom_items"] = [ci for ci in meta["custom_items"] if str(ci.get("id")) != clean_id]
+        if len(meta["custom_items"]) == before:
+            raise HTTPException(status_code=404, detail="Custom roadmap item not found.")
+        meta["votes"].pop(clean_id, None)
+        await _save_meta(repo, meta)
     await _delete_comments_for_item(repo, clean_id)
     return {"deleted": True, "item_id": clean_id}
 
@@ -384,14 +400,15 @@ async def toggle_roadmap_vote(
         raise HTTPException(status_code=400, detail="Invalid roadmap item_id.")
     username = str(current_user.get("username") or "").strip().lower()
     repo = getattr(request.app.state, "repository", None) or get_repository()
-    meta = await _load_meta(repo)
-    voters = [str(v).strip().lower() for v in (meta["votes"].get(clean_id) or []) if str(v).strip()]
-    if username in voters:
-        voters = [v for v in voters if v != username]
-        voted = False
-    else:
-        voters.append(username)
-        voted = True
-    meta["votes"][clean_id] = voters
-    await _save_meta(repo, meta)
+    async with _get_meta_lock():
+        meta = await _load_meta(repo)
+        voters = [str(v).strip().lower() for v in (meta["votes"].get(clean_id) or []) if str(v).strip()]
+        if username in voters:
+            voters = [v for v in voters if v != username]
+            voted = False
+        else:
+            voters.append(username)
+            voted = True
+        meta["votes"][clean_id] = voters
+        await _save_meta(repo, meta)
     return {"item_id": clean_id, "count": len(voters), "voted": voted}

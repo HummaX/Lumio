@@ -14,11 +14,13 @@ import httpx
 
 try:
     from backend.auth import get_current_user
+    from backend.config import settings
     from backend.database import get_repository
     import backend.drive_accounts as drive_accounts
     import backend.drive_catalog as drive_catalog
 except ImportError:
     from auth import get_current_user
+    from config import settings
     from database import get_repository
     import drive_accounts  # type: ignore
     import drive_catalog

@@ -159,6 +159,7 @@ class ClientSessionAndContinueWatchingTests(unittest.TestCase):
             HLS_RAM_DIR=str(Path(self.tmp.name) / "auth_idx_r"),
             SPRITES_DIR=str(Path(self.tmp.name) / "auth_idx_sp"),
             DISABLE_AUTH=False,
+            ALLOW_PUBLIC_REGISTRATION=True,
         )
         asyncio.run(
             self.repo.save_user(

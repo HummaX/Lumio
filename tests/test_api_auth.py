@@ -95,6 +95,7 @@ class ApiAuthTests(unittest.TestCase):
     def test_register_logout_status_and_multi_user_isolation(self):
         from backend.database import VideoModel
 
+        self.client.app.state.settings.ALLOW_PUBLIC_REGISTRATION = True
         status_res = self.client.get("/api/auth/status")
         self.assertEqual(status_res.status_code, 200)
         self.assertTrue(status_res.json()["auth_required"])
@@ -189,7 +190,12 @@ class ApiAuthTests(unittest.TestCase):
         from backend.database import InMemoryMediaRepository
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = Settings(STORAGE_ROOT=tmpdir, JWT_SECRET="unit-test-secret-key-at-least-32-chars", DISABLE_AUTH=False)
+            cfg = Settings(
+                STORAGE_ROOT=tmpdir,
+                JWT_SECRET="unit-test-secret-key-at-least-32-chars",
+                DISABLE_AUTH=False,
+                ALLOW_PUBLIC_REGISTRATION=True,
+            )
             repo = InMemoryMediaRepository()
             app = create_app(settings=cfg, db=repo, testing=True)
             with TestClient(app) as client:

@@ -559,6 +559,7 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
                     _env_file=None,
                     STORAGE_DIR=new_server_dir,
                     DISABLE_AUTH=False,
+                    ALLOW_AUTO_CATALOG_RESET=True,
                     ADMIN_USERNAME="admin",
                     ADMIN_PASSWORD="StrongPassword123!",
                     SECRET_KEY="test-auto-reset-secret-at-least-32-bytes",
@@ -621,6 +622,16 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
                 }
             )
         )
+        asyncio.run(
+            self.repo.save_user(
+                {
+                    "username": "member1",
+                    "password_hash": hash_password("MemberPass123!"),
+                    "role": "member",
+                    "created_at": "2026-12-16T10:00:00Z",
+                }
+            )
+        )
         auth_cfg = Settings(
             _env_file=None,
             STORAGE_DIR=self.tmp.name,
@@ -632,10 +643,15 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
         )
         app = create_app(settings=auth_cfg, db=self.repo, testing=True)
         with TestClient(app) as client:
+            tok_admin = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "StrongPassword123!"},
+            ).json()["access_token"]
+
             # 1. Login twice from the same mobile device ID across two IPs -> accumulates into 1 session
             r1 = client.post(
                 "/api/auth/token",
-                json={"username": "admin", "password": "StrongPassword123!"},
+                json={"username": "member1", "password": "MemberPass123!"},
                 headers={
                     "X-Client-Id": "mob-device-alpha-1",
                     "X-Device-Name": "Pixel 8 - Cloud Cinema App",
@@ -647,7 +663,7 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
 
             r2 = client.post(
                 "/api/auth/token",
-                json={"username": "admin", "password": "StrongPassword123!"},
+                json={"username": "member1", "password": "MemberPass123!"},
                 headers={
                     "X-Client-Id": "mob-device-alpha-1",
                     "X-Device-Name": "Pixel 8 - Cloud Cinema App",
@@ -661,7 +677,7 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             # 2. Login from a different device (Windows Chrome) -> stays separate
             r3 = client.post(
                 "/api/auth/token",
-                json={"username": "admin", "password": "StrongPassword123!"},
+                json={"username": "member1", "password": "MemberPass123!"},
                 headers={
                     "X-Client-Id": "web-chrome-beta-2",
                     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0",
@@ -681,7 +697,7 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             self.assertEqual(mob_entry["login_count"], 2)
             self.assertEqual(mob_entry["ip_history"], ["203.0.113.10", "198.51.100.44"])
 
-            # 3. Seed a legacy duplicate session doc and run cleanup
+            # 3. Seed a legacy duplicate session doc and run admin cleanup
             asyncio.run(
                 self.repo.save_setting(
                     "device_sessions_store",
@@ -690,8 +706,8 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
                             **device_session_store._sessions,
                             "legacy-dup-1": {
                                 "session_id": "legacy-dup-1",
-                                "username": "admin",
-                                "role": "admin",
+                                "username": "member1",
+                                "role": "member",
                                 "device_label": "Pixel 8 - Cloud Cinema App",
                                 "platform": "web",
                                 "ip": "192.0.2.15",
@@ -706,7 +722,7 @@ class EnrichmentAndPlayerTests(unittest.TestCase):
             )
             cleanup = client.post(
                 "/api/auth/admin/sessions/cleanup",
-                headers={"Authorization": f"Bearer {tok_mob}"},
+                headers={"Authorization": f"Bearer {tok_admin}"},
             )
             self.assertEqual(cleanup.status_code, 200)
             self.assertEqual(cleanup.json()["removed_duplicates"], 1)

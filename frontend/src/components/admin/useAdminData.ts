@@ -150,7 +150,6 @@ export function useAdminData() {
     loadTransfers();
     loadMedia();
     loadSessions();
-    loadAnalytics();
     loadDeviceSessions();
     loadUsers();
 

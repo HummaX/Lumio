@@ -618,7 +618,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
       const inInput = Boolean(
         target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')
       );
-      if (playTarget || inspectTarget || moveTargets || renameItem || newFolderOpen) return;
+      if (playTarget || inspectTarget || moveTargets || renameItem || newFolderOpen || subtitleTarget) return;
 
       if (e.key === '/' && !inInput) {
         e.preventDefault();
@@ -641,7 +641,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playTarget, inspectTarget, moveTargets, renameItem, newFolderOpen, activeView, sortedItems, accountId, isUnified, selectedItemsList]);
+  }, [playTarget, inspectTarget, moveTargets, renameItem, newFolderOpen, subtitleTarget, activeView, sortedItems, accountId, isUnified, selectedItemsList]);
 
   const renderFileIcon = (item: DriveBrowserItem, sizeClass = 'w-8 h-8') => {
     if (item.is_folder) return <Folder className={`${sizeClass} text-sky-300 fill-green-300/20`} />;
@@ -674,6 +674,7 @@ export const DriveWorkspace: React.FC<DriveWorkspaceProps> = ({
         }
       }}
       onDrop={(e) => {
+        e.stopPropagation();
         dragDepthRef.current = 0;
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           e.preventDefault();

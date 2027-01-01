@@ -52,10 +52,11 @@ class DriveDisconnectPurgeTests(unittest.TestCase):
         self.admin_hdrs = self._login("admin", "admin_test_password")
         self.alice_hdrs = self._login("alice", "alice_test_password")
 
-        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".mp4")
-        tmp.write(b"local video bytes")
-        tmp.close()
-        self.local_file_path = tmp.name
+        videos_dir = self.client.app.state.settings.videos_dir
+        videos_dir.mkdir(parents=True, exist_ok=True)
+        local_f = videos_dir / "keep_local_test.mp4"
+        local_f.write_bytes(b"local video bytes")
+        self.local_file_path = str(local_f)
 
     def tearDown(self):
         self.client.close()

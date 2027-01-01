@@ -1,5 +1,6 @@
 """Async torrent daemon Web API client for VPN-isolated high-speed downloads."""
 
+import asyncio
 import json
 from pathlib import Path
 import time
@@ -270,17 +271,39 @@ async def add_magnet(
 
 
 _SHARED_QBIT_CLIENT: Optional[httpx.AsyncClient] = None
+_SHARED_QBIT_LOOP: Optional[asyncio.AbstractEventLoop] = None
 
 
 def _get_qbit_client() -> httpx.AsyncClient:
-    global _SHARED_QBIT_CLIENT
-    if _SHARED_QBIT_CLIENT is None or _SHARED_QBIT_CLIENT.is_closed:
+    global _SHARED_QBIT_CLIENT, _SHARED_QBIT_LOOP
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if (
+        _SHARED_QBIT_CLIENT is None
+        or _SHARED_QBIT_CLIENT.is_closed
+        or (loop is not None and _SHARED_QBIT_LOOP is not loop)
+    ):
         _SHARED_QBIT_CLIENT = httpx.AsyncClient(
             timeout=3.5,
             follow_redirects=False,
             limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
         )
+        _SHARED_QBIT_LOOP = loop
     return _SHARED_QBIT_CLIENT
+
+
+async def close_shared_qbit_client() -> None:
+    global _SHARED_QBIT_CLIENT, _SHARED_QBIT_LOOP
+    client = _SHARED_QBIT_CLIENT
+    _SHARED_QBIT_CLIENT = None
+    _SHARED_QBIT_LOOP = None
+    if client is not None and not client.is_closed:
+        try:
+            await client.aclose()
+        except Exception:
+            pass
 
 
 async def get_torrents_with_status(

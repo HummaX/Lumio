@@ -224,6 +224,14 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                 .filter((c) => ['DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED'].includes(c.status))
                 .map((c) => c.video_id || c.id || '')
                 .filter((vid) => vid && !vid.startsWith('local-'));
+              const cancellableChildIds = t.children
+                .filter((c) =>
+                  isFailed
+                    ? ['FAILED', 'CANCELLED'].includes(c.status)
+                    : ['QUEUED', 'DOWNLOADING', 'PROCESSING', 'UPLOADING', 'PAUSED'].includes(c.status)
+                )
+                .map((c) => c.video_id || c.id || '')
+                .filter((vid) => vid && !vid.startsWith('local-'));
               const isExpanded = Boolean(expandedPacks[id]);
               const playableId = !t.isPack && isDone && actionableIds[0] ? actionableIds[0] : '';
 
@@ -385,7 +393,7 @@ export const TransfersDrawer: React.FC<TransfersDrawerProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          const targetIds = activeChildIds.length > 0 ? activeChildIds : actionableIds;
+                          const targetIds = cancellableChildIds.length > 0 ? cancellableChildIds : actionableIds;
                           if (onCancelMany) onCancelMany(targetIds);
                           else targetIds.forEach((vid) => onCancel(vid));
                         }}

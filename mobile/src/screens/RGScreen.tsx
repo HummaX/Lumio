@@ -26,6 +26,7 @@ import { RG_ACCENT, rgScreenStyles as styles } from '../components/rg/rgScreenSt
 
 interface RGScreenProps {
   isActive?: boolean;
+  canVault?: boolean;
   onOpenBrowserUrl?: (url: string) => void;
   onLaunchPlayer: (req: PlayerLaunchRequest) => void;
   onStartDownload: (url: string, title: string, headers?: Record<string, string>) => void;
@@ -34,6 +35,7 @@ interface RGScreenProps {
 
 export const RGScreen: React.FC<RGScreenProps> = React.memo(({
   isActive = true,
+  canVault = true,
   onOpenBrowserUrl,
   onLaunchPlayer,
   onStartDownload,
@@ -130,8 +132,8 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
     const mediaUrl = item.hdUrl || item.sdUrl;
     const tagPart = item.tags.slice(0, 3).join(' ');
     const title = `RG @${item.userName}${tagPart ? ` · ${tagPart}` : ''} (${item.id}).mp4`;
-    await api.ingestUrl(mediaUrl, title, getRgMediaHeaders(), { isHidden: true });
-  }, []);
+    await api.ingestUrl(mediaUrl, title, getRgMediaHeaders(), { isHidden: canVault });
+  }, [canVault]);
 
   const handleOpenFullPlayer = useCallback(
     (item: RgGifItem, quality: 'hd' | 'sd') => {
@@ -401,7 +403,7 @@ export const RGScreen: React.FC<RGScreenProps> = React.memo(({
         onStartDownload={onStartDownload}
         onSaveToCloud={async (item) => {
           await handleSaveToCloud(item);
-          onNotify('Saved to Private Vault');
+          onNotify(canVault ? 'Saved to Private Vault' : 'Saved to Server Cloud');
         }}
         onOpenFullPlayer={handleOpenFullPlayer}
         onEndReached={handleLoadMore}

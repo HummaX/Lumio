@@ -188,7 +188,7 @@ export const BrowserWebTabView: React.FC<BrowserWebTabViewProps> = React.memo(({
               })
             ) {
               incrementBlocked(tab.id);
-              showBlockedRedirectBanner(u);
+              if (isCurrent) showBlockedRedirectBanner(u);
               return false;
             }
             return true;

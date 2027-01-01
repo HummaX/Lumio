@@ -161,7 +161,14 @@ async def cancel_torrent_transfer(
     existing_doc = await repo.get_by_id(video_id)
     if existing_doc and existing_doc.get("status") != "LOCAL_READY":
         try:
-            await repo.delete_video(video_id)
+            is_drive_backed = bool(
+                existing_doc.get("drive_file_id")
+                or str(existing_doc.get("source") or "").upper() == "GDRIVE"
+            )
+            if is_drive_backed:
+                await repo.update_video(video_id, {"status": "REMOTE_ONLY", "local_path": None})
+            else:
+                await repo.delete_video(video_id)
         except Exception:
             pass
 

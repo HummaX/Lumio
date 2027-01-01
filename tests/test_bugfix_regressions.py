@@ -39,6 +39,8 @@ class BugfixRegressionTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_drive_catalog_get_and_save_config_no_nameerror(self):
+        drive_catalog._USER_DRIVE_CONFIGS.pop("alice", None)
+
         async def _run():
             with patch.object(drive_catalog, "get_drive_config_from_db", new=AsyncMock(return_value=None)), patch.object(
                 drive_catalog, "save_drive_config_to_db", new=AsyncMock(return_value=None)

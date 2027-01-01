@@ -333,7 +333,14 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
   }, [search]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      setSelectMode(false);
+      setSelectedIds(new Set());
+      setActionItem(null);
+      setSortSheetOpen(false);
+      setSubtitleItem(null);
+      return;
+    }
     const timer = setTimeout(() => {
       loadVaultVideos(false);
     }, search.trim() ? 220 : 0);
@@ -814,7 +821,6 @@ export const VaultVideosModal: React.FC<VaultVideosModalProps> = ({
             initialNumToRender={10}
             maxToRenderPerBatch={8}
             windowSize={7}
-            removeClippedSubviews
             refreshControl={
               <RefreshControl
                 refreshing={refreshing}

@@ -8,7 +8,7 @@
 """
 
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import logging
 import time
@@ -351,6 +351,8 @@ class TransferJobBroker:
             if updated_iso:
                 try:
                     dt = datetime.fromisoformat(updated_iso.replace("Z", "+00:00"))
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
                     if dt.timestamp() < cutoff_ts:
                         to_remove.append(tid)
                 except Exception:
@@ -438,11 +440,11 @@ class TransferJobBroker:
         if not self.use_redis:
             return
         await self.redis.lrem(KEY_PROCESSING, 1, raw_json)
-        await self.redis.hset(
-            KEY_JOB_STATE,
-            job_id,
-            _dumps({"status": status_str, "error": error, "finished_at": time.time()}),
-        )
+        if job_id:
+            try:
+                await self.redis.hdel(KEY_JOB_STATE, job_id)
+            except Exception:  # noqa: BLE001
+                pass
 
     async def requeue_or_fail_job(self, raw_json: str, job: Dict[str, Any], error: str) -> bool:
         """Return True when the job was re-queued, False when attempts are exhausted."""
@@ -459,11 +461,11 @@ class TransferJobBroker:
                 _dumps({"status": "queued", "attempts": job["attempts"], "error": error}),
             )
             return True
-        await self.redis.hset(
-            KEY_JOB_STATE,
-            job["job_id"],
-            _dumps({"status": "failed", "attempts": job["attempts"], "error": error}),
-        )
+        if job.get("job_id"):
+            try:
+                await self.redis.hdel(KEY_JOB_STATE, job["job_id"])
+            except Exception:  # noqa: BLE001
+                pass
         return False
 
     async def recover_interrupted_processing_jobs(self) -> int:

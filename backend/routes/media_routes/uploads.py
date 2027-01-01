@@ -15,6 +15,7 @@ try:
     import backend.drive_catalog as drive_catalog
     from backend.media_enrichment import parse_media_filename
     from backend.metadata import validate_storage_path, validate_video_id
+    from backend.routes.health import invalidate_storage_cache
     from backend.transfer_jobs import run_extract_metadata_job, run_upload_drive_job
 except ImportError:
     from auth import get_current_user
@@ -22,6 +23,7 @@ except ImportError:
     import drive_catalog
     from media_enrichment import parse_media_filename  # type: ignore
     from metadata import validate_storage_path, validate_video_id
+    from routes.health import invalidate_storage_cache  # type: ignore
     from transfer_jobs import run_extract_metadata_job, run_upload_drive_job  # type: ignore
 
 from .file_helpers import MEDIA_EXTENSIONS
@@ -154,6 +156,7 @@ async def upload_local_media(
         release_year=parsed_meta.get("release_year"),
     ).model_dump()
     created = await repo.create_video(doc)
+    invalidate_storage_cache()
 
     broker = _get_broker(request)
     await broker.set_transfer(video_id, transfers[video_id])

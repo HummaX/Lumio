@@ -104,19 +104,22 @@ export function buildWebPlayerVideoEvents(p: UseWebPlayerVideoEventsParams) {
         p.progressStateRef.current.dur = vid.duration;
       }
       if (!isHls) {
-        const seekTarget = p.pendingDirectSeekRef.current ?? p.startOffset;
-        if (
-          !p.resumeAppliedRef.current &&
-          seekTarget > 5 &&
-          vid.duration &&
-          Number.isFinite(vid.duration) &&
-          seekTarget < vid.duration - 5
-        ) {
+        const explicitSwitchSeek = p.pendingDirectSeekRef.current;
+        const seekTarget = explicitSwitchSeek ?? p.startOffset;
+        const hasValidDur = Boolean(vid.duration && Number.isFinite(vid.duration));
+        const withinBounds =
+          explicitSwitchSeek != null
+            ? seekTarget > 0 && (!hasValidDur || seekTarget < vid.duration - 1)
+            : seekTarget > 5 && hasValidDur && seekTarget < vid.duration - 5;
+        if (!p.resumeAppliedRef.current && withinBounds) {
           p.resumeAppliedRef.current = true;
           p.pendingDirectSeekRef.current = null;
           vid.currentTime = seekTarget;
           p.progressStateRef.current.pos = seekTarget;
           p.setCurrentTime(seekTarget);
+          if (explicitSwitchSeek != null) {
+            vid.play().catch(() => {});
+          }
         } else {
           p.pendingDirectSeekRef.current = null;
         }

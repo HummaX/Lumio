@@ -632,35 +632,37 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
           />
         </View>
 
-        <PlayerTranscriptPanel
-          visible={transcriptOpen}
-          isLandscape={isLandscape}
-          title={request.title}
-          source={resolvedSubtitleSource}
-          currentTimeSec={displayTime}
-          captionsEnabled={aiCaptionsEnabled}
-          onToggleCaptions={setAiCaptionsEnabled}
-          onTracksLoaded={(nextTracks) => {
-            setAiSubtitleTracks(nextTracks);
-            if (nextTracks.length > 0) {
-              setSelectedAiSubtitleId(nextTracks[0].track_id);
-              setAiCaptionsEnabled(true);
-            } else {
-              setSelectedAiSubtitleId(null);
-              setAiCaptionsEnabled(false);
-              setSubtitleCues([]);
-            }
-          }}
-          onSyncCuesToPlayer={handleSyncAiCues}
-          onSeekToMs={(ms) => {
-            gestures.handleScrubEnd(ms / 1000);
-          }}
-          onClose={() => setTranscriptOpen(false)}
-          onFlashBanner={(msg) => {
-            flashBanner('audio', msg);
-            clearBannerSoon(1400);
-          }}
-        />
+        {transcriptOpen && (
+          <PlayerTranscriptPanel
+            visible={transcriptOpen}
+            isLandscape={isLandscape}
+            title={request.title}
+            source={resolvedSubtitleSource}
+            currentTimeSec={displayTime}
+            captionsEnabled={aiCaptionsEnabled}
+            onToggleCaptions={setAiCaptionsEnabled}
+            onTracksLoaded={(nextTracks) => {
+              setAiSubtitleTracks(nextTracks);
+              if (nextTracks.length > 0) {
+                setSelectedAiSubtitleId(nextTracks[0].track_id);
+                setAiCaptionsEnabled(true);
+              } else {
+                setSelectedAiSubtitleId(null);
+                setAiCaptionsEnabled(false);
+                setSubtitleCues([]);
+              }
+            }}
+            onSyncCuesToPlayer={handleSyncAiCues}
+            onSeekToMs={(ms) => {
+              gestures.handleScrubEnd(ms / 1000);
+            }}
+            onClose={() => setTranscriptOpen(false)}
+            onFlashBanner={(msg) => {
+              flashBanner('audio', msg);
+              clearBannerSoon(1400);
+            }}
+          />
+        )}
 
         {moreMenuOpen && (
           <MoreOptionsOverlay
@@ -710,7 +712,12 @@ export const CinemaVideoPlayer: React.FC<CinemaVideoPlayerProps> = ({ request, o
             selectedAiSubtitleId={selectedAiSubtitleId}
             captionSize={captionSize}
             onSelectCaptionSize={handleSelectCaptionSize}
-            onSelectAudioTrack={tracksSprites.handleSelectAudioTrack} onSelectSubtitleTrack={tracksSprites.handleSelectSubtitleTrack}
+            onSelectAudioTrack={tracksSprites.handleSelectAudioTrack}
+            onSelectSubtitleTrack={(idx) => {
+              setSelectedAiSubtitleId(null);
+              setAiCaptionsEnabled(false);
+              tracksSprites.handleSelectSubtitleTrack(idx);
+            }}
             onSelectAiSubtitleTrack={(tr) => {
               loadAiTrackCues(tr);
               setAudioMenuOpen(false);

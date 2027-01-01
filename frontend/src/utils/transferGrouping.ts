@@ -219,6 +219,7 @@ export function compileTransferPacks(transfers: TransferItem[]): CompiledTransfe
         leechers: maxLeechers,
         peers: maxSeeds !== undefined ? maxSeeds + (maxLeechers || 0) : undefined,
         isTorrent: items.some(isTorrentItem),
+        isHidden: items.some((i) => Boolean(i.is_hidden)),
         error: firstErr,
         children: items,
         videoIds,

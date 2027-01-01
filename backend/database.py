@@ -840,7 +840,9 @@ async def _migrate_settings_blobs_to_collections(database: AsyncIOMotorDatabase)
             migrated["notifications"] = count
 
         # 2. Subtitle track metadata (files remain on VPS disk)
-        sub_blob = await settings_col.find_one({"_id": "subtitle_tracks_v1"})
+        sub_blob = await settings_col.find_one(
+            {"_id": {"$in": ["lumio_subtitle_tracks_v1", "subtitle_tracks_v1"]}}
+        )
         if sub_blob and isinstance(sub_blob.get("tracks"), list):
             count = 0
             for tr in sub_blob["tracks"]:
@@ -853,7 +855,9 @@ async def _migrate_settings_blobs_to_collections(database: AsyncIOMotorDatabase)
             migrated["subtitle_tracks"] = count
 
         # 3. Colab CU usage logs
-        cu_blob = await settings_col.find_one({"_id": "colab_cu_usage_v1"})
+        cu_blob = await settings_col.find_one(
+            {"_id": {"$in": ["lumio_colab_cu_usage_v1", "colab_cu_usage_v1"]}}
+        )
         if cu_blob and isinstance(cu_blob.get("runs"), list):
             existing_cu = await database["colab_usage_logs"].count_documents({})
             if existing_cu == 0:
@@ -959,10 +963,14 @@ async def init_db():
             try:
                 indexes = await videos_col.index_information()
                 for name, index in indexes.items():
-                    if list(index.get("key", [])) == [("drive_file_id", 1)] and index.get("unique"):
+                    key_list = list(index.get("key", []))
+                    if key_list in (
+                        [("drive_file_id", 1)],
+                        [("owner_username", 1), ("drive_file_id", 1)],
+                    ) and index.get("unique"):
                         await videos_col.drop_index(name)
                 await videos_col.create_index(
-                    [("owner_username", 1), ("drive_file_id", 1)],
+                    [("owner_username", 1), ("drive_file_id", 1), ("is_hidden", 1)],
                     unique=True,
                     partialFilterExpression=expected_filter,
                 )
@@ -1006,6 +1014,10 @@ async def init_db():
                 await pb_col.create_index([("created_at_dt", -1)])
                 await pb_col.create_index([("platform", 1), ("created_at_dt", -1)])
                 await pb_col.create_index("created_at_dt", expireAfterSeconds=90 * 86400)
+
+                rm_col = db["roadmap_comments"]
+                await rm_col.create_index("comment_id", unique=True)
+                await rm_col.create_index([("item_id", 1), ("created_at", -1)])
 
                 await _migrate_settings_blobs_to_collections(db)
             except Exception as e:

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Captions,
   Cloud,
@@ -56,6 +56,10 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
   onDelete,
 }) => {
   const fromCloud = isCloudVideo(video);
+  const [posterFailed, setPosterFailed] = useState(false);
+  useEffect(() => {
+    setPosterFailed(false);
+  }, [video.poster_url]);
   const isRemoteOnly = video.status === 'REMOTE_ONLY';
   const isLocalReady = video.status === 'LOCAL_READY' || video.status === 'READY';
   const isPlayable = isLocalReady || isRemoteOnly;
@@ -318,12 +322,13 @@ export const MediaCard: React.FC<MediaCardProps> = React.memo(({
         }`}
       />
 
-      {video.poster_url ? (
+      {video.poster_url && !posterFailed ? (
         <img
           src={video.poster_url}
           alt={displayTitle}
           loading="lazy"
           decoding="async"
+          onError={() => setPosterFailed(true)}
           className="card-poster w-full h-full object-cover"
         />
       ) : (

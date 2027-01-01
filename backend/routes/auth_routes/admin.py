@@ -39,10 +39,13 @@ async def admin_list_users(
     users = await repo.list_users()
     media_counts: Dict[str, int] = {}
     try:
-        try:
-            items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
-        except TypeError:
-            items, _ = await repo.list_videos(skip=0, limit=5000)
+        if hasattr(repo, "list_videos_projected"):
+            items = await repo.list_videos_projected(("owner_username",), limit=5000, include_hidden=True)
+        else:
+            try:
+                items, _ = await repo.list_videos(skip=0, limit=5000, include_hidden=True)
+            except TypeError:
+                items, _ = await repo.list_videos(skip=0, limit=5000)
         for item in items:
             owner = str(item.get("owner_username") or "")
             if owner:

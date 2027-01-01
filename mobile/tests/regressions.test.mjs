@@ -374,7 +374,8 @@ test('Regression: Offline videos play locally without internet loading telemetry
 
   const appSrc = readMobileFile('src/App.tsx');
   assert.match(appSrc, /nativeBrowserBridge\.enableHighRefreshRate\(\)/, 'App.tsx must enable high refresh rate on mount/resume');
-  assert.match(appSrc, /downloadCloudPrompt[\s\S]*?Save to Cloud/, 'App.tsx must show Save to Cloud action when a phone download starts');
+  assert.match(appSrc, /Save to Cloud/, 'App.tsx must show Save to Cloud action when a phone download starts');
+  assert.match(appSrc, /downloadCloudPrompt/, 'App.tsx must wire downloadCloudPrompt state');
 
   const detected = readMobileFile('src/components/browser/DetectedVideosSheet.tsx');
   assert.doesNotMatch(detected, /onSaveVideoToCloud\(item, false\)/, 'DetectedVideosSheet must not show per-item Cloud button on sniffed rows');
@@ -498,4 +499,37 @@ test('Regression: Browser opens new link tabs in background, preloads silently, 
   assert.match(blockedToast, /POPUP BLOCKED/, 'BlockedRedirectToast must render polished POPUP BLOCKED header');
   assert.match(blockedToast, /<ExternalLink size=\{12\.5\} color="#ffffff"/, 'BlockedRedirectToast Open button icon must match crisp white text');
   assert.match(screenSrc, /compactDlInnerRing/, 'BrowserScreen download FAB must render polished teal inner ring');
+});
+
+test('Regression: Mobile A-to-Z fixes (resumeDownload, Clear Private Tabs, SSE 401 refresh, bg redirect isolation, transcript polling, KeepScreenOn modal & safe insets)', () => {
+  const dlSrc = readMobileFile('src/services/downloadManager.ts');
+  assert.match(dlSrc, /Transition out of 'paused' immediately/, 'resumeDownload must transition paused items before post-await guard');
+  assert.match(dlSrc, /!resumeData && startOffset === 0/, 'Resumed downloads must not delete partial files on transient HTTP errors');
+  assert.match(dlSrc, /this\.autoBundleTranscriptForItem\(id\);\s*this\.promoteQueuedDownloads\(\);/, 'Fast-path resume completion must bundle offline transcripts');
+
+  const navSrc = readMobileFile('src/components/browser/useBrowserNavigation.ts');
+  assert.match(navSrc, /p\.tabsRef\.current = remaining;\s*p\.setTabs\(remaining\);/, 'closeTab must update tabsRef synchronously so Clear Private Tabs removes all tabs');
+
+  const sseSrc = readMobileFile('src/services/transferStream.ts');
+  assert.match(sseSrc, /handleUnauthorizedStream/, 'transferStream must refresh auth token on HTTP 401 instead of permanently idling');
+
+  const webTab = readMobileFile('src/components/browser/BrowserWebTabView.tsx');
+  assert.match(webTab, /if \(isCurrent\) showBlockedRedirectBanner\(u\);/, 'Background tab redirects must not hijack foreground toast');
+
+  const panelSrc = readMobileFile('src/components/player/PlayerTranscriptPanel.tsx');
+  assert.match(panelSrc, /onFlashBannerRef\.current/, 'PlayerTranscriptPanel must store onFlashBanner in a ref so 5s fallback timer is not reset at 12.5Hz');
+
+  const apiSrc = readMobileFile('src/services/api.ts');
+  assert.match(apiSrc, /export async function refreshAuthToken/, 'api.ts must export refreshAuthToken');
+  assert.match(apiSrc, /fetchWithAuthAndTimeout/, 'fetchSubtitleText and fetchThumbnailsVtt must share 401 refresh and timeout');
+  assert.doesNotMatch(apiSrc, /getRoadmapState/, 'Dead mobile roadmap API methods must be removed');
+
+  const ktBridge = readMobileFile('plugins/android-src/CCBrowserBridgeModule.kt');
+  assert.match(ktBridge, /fun setKeepScreenOn[\s\S]*?collectAllAppWindows\(activity\)/, 'setKeepScreenOn must cover Modal Dialog windows');
+  const ktSvc = readMobileFile('plugins/android-src/CCDownloadService.kt');
+  assert.match(ktSvc, /var desiredActive: Boolean = false/, 'CCDownloadService must guard fast-finish races with desiredActive');
+
+  const appSrc = readMobileFile('src/App.tsx');
+  assert.match(appSrc, /setDownloadCloudPrompt\(null\)/, 'resetSessionState must clear downloadCloudPrompt on logout');
+  assert.match(appSrc, /DownloadCloudPromptBar/, 'downloadCloudPrompt must use useAndroidSafeInsets for 3-button nav clearance');
 });

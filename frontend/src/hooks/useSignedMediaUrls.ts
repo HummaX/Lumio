@@ -17,8 +17,10 @@ export interface SignedUrlEntry {
 const EXPIRY_MARGIN_MS = 60_000;
 const signedUrlCache = new Map<string, CachedSignedUrls>();
 const inFlightRequests = new Map<string, Promise<CachedSignedUrls>>();
+let cacheGen = 0;
 
 export function clearSignedMediaUrlCache(): void {
+  cacheGen += 1;
   signedUrlCache.clear();
   inFlightRequests.clear();
 }
@@ -54,6 +56,7 @@ async function resolveSignedUrlsForVideo(videoId: string, forceRefresh = false):
   const inflight = !forceRefresh ? inFlightRequests.get(videoId) : undefined;
   if (inflight) return inflight;
 
+  const capturedGen = cacheGen;
   const promise = api
     .getSignedMediaUrls(videoId)
     .then((res) => {
@@ -63,7 +66,9 @@ async function resolveSignedUrlsForVideo(videoId: string, forceRefresh = false):
         posterUrl: res.poster_url || null,
         expiresAt: Date.now() + ttlMs,
       };
-      signedUrlCache.set(videoId, entry);
+      if (capturedGen === cacheGen) {
+        signedUrlCache.set(videoId, entry);
+      }
       return entry;
     })
     .finally(() => {

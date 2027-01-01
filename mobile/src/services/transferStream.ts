@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
 import { TransferItem } from '../types';
-import { api } from './api';
+import { api, refreshAuthToken } from './api';
 import { getAuthToken } from './authStorage';
 import { getServerUrl } from './serverConfig';
 import { parseSseChunks, parseTransferEventPayload } from '../utils/sseParser';
@@ -171,6 +171,32 @@ class TransferStreamManager {
     }, delay);
   }
 
+  private authRefreshInFlight = false;
+
+  private handleUnauthorizedStream(): void {
+    this.closeXhr();
+    if (this.authRefreshInFlight) return;
+    this.authRefreshInFlight = true;
+    refreshAuthToken()
+      .then((ok) => {
+        this.authRefreshInFlight = false;
+        if (ok && this.listeners.size > 0 && this.appState === 'active') {
+          this.consecutiveErrors = 0;
+          this.scheduleReconnect(true);
+        } else {
+          this.pauseTransport();
+          this.connectionState = 'idle';
+          this.emit();
+        }
+      })
+      .catch(() => {
+        this.authRefreshInFlight = false;
+        this.pauseTransport();
+        this.connectionState = 'idle';
+        this.emit();
+      });
+  }
+
   private connect(): void {
     if (this.listeners.size === 0 || this.appState !== 'active') return;
     if (this.xhr) return;
@@ -220,7 +246,11 @@ class TransferStreamManager {
       xhr.onprogress = () => {
         if (this.xhr !== xhr) return;
         const status = Number(xhr.status || 0);
-        if (status === 401 || status === 403) {
+        if (status === 401) {
+          this.handleUnauthorizedStream();
+          return;
+        }
+        if (status === 403) {
           this.pauseTransport();
           this.connectionState = 'idle';
           this.emit();

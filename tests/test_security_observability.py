@@ -100,10 +100,15 @@ class SecurityAndObservabilityTests(unittest.TestCase):
             )
             self.assertEqual(login_resp.status_code, 200)
             old_refresh = client.cookies.get("refresh_token")
+            csrf_tok = client.cookies.get("csrf_token")
             self.assertTrue(old_refresh)
+            self.assertTrue(csrf_tok)
 
-            # First rotation succeeds and sets a new refresh cookie
-            refresh_resp = client.post("/api/auth/refresh")
+            # First rotation succeeds with CSRF header and sets a new refresh cookie
+            refresh_resp = client.post(
+                "/api/auth/refresh",
+                headers={"X-CSRF-Token": csrf_tok},
+            )
             self.assertEqual(refresh_resp.status_code, 200)
             self.assertIn("access_token", refresh_resp.json())
             new_refresh = client.cookies.get("refresh_token")
@@ -114,7 +119,8 @@ class SecurityAndObservabilityTests(unittest.TestCase):
             with TestClient(app) as replay_client:
                 replay_resp = replay_client.post(
                     "/api/auth/refresh",
-                    cookies={"refresh_token": old_refresh},
+                    cookies={"refresh_token": old_refresh, "csrf_token": csrf_tok},
+                    headers={"X-CSRF-Token": csrf_tok},
                 )
                 self.assertEqual(replay_resp.status_code, 401)
 
@@ -244,19 +250,35 @@ class SecurityAndObservabilityTests(unittest.TestCase):
             self.assertEqual(ready.json()["status"], "ready")
             self.assertTrue(ready.json()["checks"]["database"])
 
-            metrics = client.get("/api/metrics")
+            # /api/metrics requires admin authentication when auth is enabled
+            anon_metrics = client.get("/api/metrics")
+            self.assertEqual(anon_metrics.status_code, 401)
+
+            asyncio.run(
+                self.repo.save_user({
+                    "username": "admin",
+                    "display_name": "Admin",
+                    "password_hash": hash_password("admin_secret_pw"),
+                    "role": "admin",
+                })
+            )
+            admin_tok = client.post(
+                "/api/auth/token",
+                json={"username": "admin", "password": "admin_secret_pw"},
+            ).json()["access_token"]
+            metrics = client.get("/api/metrics", headers={"Authorization": f"Bearer {admin_tok}"})
             self.assertEqual(metrics.status_code, 200)
             self.assertIn("http_requests_total", metrics.text)
             self.assertIn("drive_rate_limit_events_total", metrics.text)
 
-    def test_default_disable_auth_is_true(self):
-        default_cfg = Settings(STORAGE_ROOT=self.tmp.name)
-        self.assertTrue(default_cfg.DISABLE_AUTH)
+    def test_default_disable_auth_is_false(self):
+        default_cfg = Settings(_env_file=None, STORAGE_ROOT=self.tmp.name)
+        self.assertFalse(default_cfg.DISABLE_AUTH)
         app = create_app(settings=default_cfg, db=self.repo, testing=True)
         with TestClient(app) as client:
             res = client.get("/api/auth/status")
             self.assertEqual(res.status_code, 200)
-            self.assertEqual(res.json(), {"auth_required": False})
+            self.assertEqual(res.json(), {"auth_required": True})
 
     def test_stream_download_to_device_local_and_cloud(self):
         local_file = Path(self.cfg.videos_dir) / "local_dl.mp4"

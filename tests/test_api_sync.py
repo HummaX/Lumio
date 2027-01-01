@@ -133,8 +133,8 @@ class ApiSyncTests(unittest.TestCase):
         self.assertEqual(data.get("status"), "success")
         self.assertEqual(data.get("total_cataloged"), 2)
 
-        # Verify items were upserted into repository
-        media_res = self.client.get("/api/media")
+        # Verify items were upserted into repository (Drive sync defaults to Vault/hidden)
+        media_res = self.client.get("/api/media?include_hidden=true")
         self.assertEqual(media_res.status_code, 200)
         items = media_res.json().get("items", [])
         self.assertEqual(len(items), 2)
@@ -270,7 +270,7 @@ class ApiSyncTests(unittest.TestCase):
 
         self.assertEqual(
             inspect.signature(GoogleDriveProvider.upload_file).parameters["chunk_size"].default,
-            64 * 1024 * 1024,
+            32 * 1024 * 1024,
         )
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -541,7 +541,7 @@ class ApiSyncTests(unittest.TestCase):
                     self.assertEqual(res.json()["total_cataloged"], 1)
                     self.assertEqual(calls["count"], 3)
 
-                    media_res = client.get("/api/media?page=1&limit=24")
+                    media_res = client.get("/api/media?page=1&limit=24&include_hidden=true")
                     self.assertEqual(media_res.status_code, 200)
                     items = media_res.json()["items"]
                     self.assertEqual(len(items), 1)
@@ -634,7 +634,7 @@ class ApiSyncTests(unittest.TestCase):
             self.assertNotEqual(alice_doc["video_id"], "legacy-vid-1")
             self.assertEqual(alice_doc["owner_username"], "alice")
 
-            alice_items, alice_total = await repo.list_videos(owner_username="alice")
+            alice_items, alice_total = await repo.list_videos(owner_username="alice", include_hidden=True)
             self.assertEqual(alice_total, 1)
             self.assertEqual(alice_items[0]["drive_file_id"], "shared-drive-file-1")
 
@@ -646,7 +646,7 @@ class ApiSyncTests(unittest.TestCase):
                 owner_username="alice",
             )
             self.assertEqual(alice_doc2["video_id"], alice_doc["video_id"])
-            _, alice_total2 = await repo.list_videos(owner_username="alice")
+            _, alice_total2 = await repo.list_videos(owner_username="alice", include_hidden=True)
             self.assertEqual(alice_total2, 1)
 
         asyncio.run(_run())

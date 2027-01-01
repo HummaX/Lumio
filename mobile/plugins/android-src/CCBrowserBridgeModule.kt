@@ -552,11 +552,12 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
             val activity = reactContext.currentActivity ?: return
             activity.runOnUiThread {
                 try {
-                    val win = activity.window ?: return@runOnUiThread
-                    if (enabled) {
-                        win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    } else {
-                        win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    for (win in collectAllAppWindows(activity)) {
+                        if (enabled) {
+                            win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
                     }
                 } catch (_: Throwable) {
                 }
@@ -791,6 +792,7 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
         try {
             val safeProgress = progressPct.coerceIn(0, 100)
             if (activeCount > 0) {
+                CCDownloadService.desiredActive = true
                 if (CCDownloadService.updateIfRunning(activeCount, title, safeProgress, detailText)) {
                     return
                 }
@@ -806,6 +808,7 @@ class CCBrowserBridgeModule(private val reactContext: ReactApplicationContext) :
                     reactContext.startService(intent)
                 }
             } else {
+                CCDownloadService.desiredActive = false
                 // Avoid Android 12-15 ForegroundServiceDidNotStartInTimeException when stopping before startForeground runs
                 if (!CCDownloadService.stopIfRunning()) {
                     val intent = Intent(reactContext, CCDownloadService::class.java)

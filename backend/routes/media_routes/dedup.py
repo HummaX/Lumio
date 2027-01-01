@@ -73,12 +73,13 @@ async def deduplicate_library(
             parent[rb] = ra
 
     generic_titles = {"", "web video", "external video", "untitled", "untitled video", "video"}
-    by_canon: Dict[Tuple[str, str], int] = {}
-    by_hash: Dict[Tuple[str, str], int] = {}
-    dhash_by_owner: Dict[str, List[Tuple[int, List[str], float]]] = {}
+    by_canon: Dict[Tuple[str, bool, str], int] = {}
+    by_hash: Dict[Tuple[str, bool, str], int] = {}
+    dhash_by_owner: Dict[Tuple[str, bool], List[Tuple[int, List[str], float]]] = {}
 
     for idx, item in enumerate(scoped):
         owner = str(item.get("owner_username") or "").strip()
+        is_hidden = bool(item.get("is_hidden"))
         imdb_key, title_key = _canonical_media_key(
             item.get("title"),
             imdb_id=item.get("imdb_id"),
@@ -88,7 +89,7 @@ async def deduplicate_library(
         raw_clean = str(item.get("title") or "").strip().lower()
         canon = imdb_key or ("" if raw_clean in generic_titles else title_key)
         if canon:
-            k = (owner, canon)
+            k = (owner, is_hidden, canon)
             if k in by_canon:
                 _union(by_canon[k], idx)
             else:
@@ -96,7 +97,7 @@ async def deduplicate_library(
 
         c_hash = str(item.get("content_hash") or "").strip()
         if c_hash:
-            hk = (owner, c_hash)
+            hk = (owner, is_hidden, c_hash)
             if hk in by_hash:
                 _union(by_hash[hk], idx)
             else:
@@ -105,7 +106,7 @@ async def deduplicate_library(
         v_fp = item.get("visual_dhash")
         if isinstance(v_fp, list) and len(v_fp) >= 2:
             dur = float(item.get("duration_seconds") or 0.0)
-            prev_list = dhash_by_owner.setdefault(owner, [])
+            prev_list = dhash_by_owner.setdefault((owner, is_hidden), [])
             for prev_idx, prev_fp, prev_dur in prev_list:
                 if visual_fingerprints_match(v_fp, dur, prev_fp, prev_dur):
                     _union(prev_idx, idx)

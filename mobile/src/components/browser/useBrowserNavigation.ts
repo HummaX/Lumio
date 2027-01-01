@@ -129,8 +129,11 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
 
   const openNewTab = useCallback((url: string = NEWTAB_URL, isPrivate = false, opts?: { background?: boolean }) => {
     Haptics.selectionAsync().catch(() => {});
+    p.lastIntentionalNavRef.current = Date.now();
     const nt = makeBrowserTab(url, isPrivate);
-    p.setTabs((prev) => [...prev, nt]);
+    const nextTabs = [...p.tabsRef.current, nt];
+    p.tabsRef.current = nextTabs;
+    p.setTabs((prev) => (prev.some((t) => t.id === nt.id) ? prev : [...prev, nt]));
     if (opts?.background && !isNewTabUrl(url)) {
       p.setBlockedRedirect(null);
       p.onBackgroundTabOpened?.(nt);
@@ -178,8 +181,9 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
       return copy;
     });
     const current = p.tabsRef.current;
-    if (current.length === 1) {
-      const fresh = makeBrowserTab(NEWTAB_URL, current[0].isPrivate);
+    if (current.length <= 1) {
+      const fresh = makeBrowserTab(NEWTAB_URL, current[0]?.isPrivate || false);
+      p.tabsRef.current = [fresh];
       p.setTabs([fresh]);
       p.setActiveTabId(fresh.id);
       p.syncScreenAwake();
@@ -187,6 +191,7 @@ export function useBrowserNavigation(p: UseBrowserNavigationParams) {
     }
     const idx = current.findIndex((t) => t.id === id);
     const remaining = current.filter((t) => t.id !== id);
+    p.tabsRef.current = remaining;
     p.setTabs(remaining);
     if (id === p.resolvedActiveId) {
       const nextTab = remaining[Math.max(0, idx - 1)] || remaining[0];

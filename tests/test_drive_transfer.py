@@ -516,8 +516,9 @@ class DriveTransferTests(unittest.TestCase):
                 username="admin",
             )
         )
+        # HTTP endpoint supports fetch_all=true to aggregate all pages
         with patch("backend.routes.sync.drive_accounts.build_provider_for_account", return_value=_PagedProvider()):
-            api_res = self.client.get("/api/sync/accounts/primary/browse?folder_id=root")
+            api_res = self.client.get("/api/sync/accounts/primary/browse?folder_id=root&fetch_all=true")
         self.assertEqual(api_res.status_code, 200)
         body = api_res.json()
         self.assertEqual(body["total_count"], 4)
@@ -586,7 +587,7 @@ class DriveTransferTests(unittest.TestCase):
         self.assertEqual(trig.status_code, 200, trig.text)
         self.assertEqual(trig.json()["total_cataloged"], 1)
 
-        media_items = self.client.get("/api/media?limit=50").json()["items"]
+        media_items = self.client.get("/api/media?limit=50&include_hidden=true").json()["items"]
         by_dfid = {it["drive_file_id"]: it for it in media_items}
         self.assertEqual(by_dfid["df-alpha-1"]["drive_account_email"], "alpha@example.com")
         self.assertEqual(by_dfid["df-alpha-1"]["drive_account_id"], "primary")

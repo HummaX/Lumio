@@ -43,6 +43,33 @@ export function setApiUnauthorizedHandler(cb: (() => void) | null): void {
   _onUnauthorized = cb;
 }
 
+/** Public wrapper around single-flight mobile token rotation (used by SSE & raw asset fetchers). */
+export async function refreshAuthToken(): Promise<boolean> {
+  return tryRefreshMobileToken();
+}
+
+async function fetchWithAuthAndTimeout(url: string, timeoutMs = 15000, _retried = false): Promise<Response> {
+  const token = getAuthToken();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+  if (resp.status === 401 && !_retried) {
+    const refreshed = await tryRefreshMobileToken();
+    if (refreshed) {
+      return fetchWithAuthAndTimeout(url, timeoutMs, true);
+    }
+  }
+  return resp;
+}
+
 /** Single-flight mobile refresh token rotation — coalesces concurrent 401s into one network call. */
 async function tryRefreshMobileToken(): Promise<boolean> {
   if (_refreshInFlight) return _refreshInFlight;
@@ -57,6 +84,7 @@ async function tryRefreshMobileToken(): Promise<boolean> {
       try {
         resp = await fetch(`${base}/api/auth/refresh`, {
           method: 'POST',
+          credentials: 'omit',
           headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
@@ -888,10 +916,7 @@ export const api = {
   },
 
   async fetchSubtitleText(videoId: string, trackIndex: number): Promise<string> {
-    const token = getAuthToken();
-    const resp = await fetch(this.getSubtitleUrl(videoId, trackIndex), {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const resp = await fetchWithAuthAndTimeout(this.getSubtitleUrl(videoId, trackIndex), 15000);
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}`);
     }
@@ -1082,10 +1107,7 @@ export const api = {
   async fetchThumbnailsVtt(
     videoId: string
   ): Promise<{ text: string; statusHeader: string }> {
-    const token = getAuthToken();
-    const resp = await fetch(this.getThumbnailsVttUrl(videoId), {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
+    const resp = await fetchWithAuthAndTimeout(this.getThumbnailsVttUrl(videoId), 15000);
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}`);
     }
@@ -1104,86 +1126,6 @@ export const api = {
     return request<SeasonPackResult>('/api/discover/download-season', {
       method: 'POST',
       body: JSON.stringify(payload),
-    });
-  },
-
-  // Live 1-Year Roadmap (MongoDB-synced across Web & Android)
-  async getRoadmapState(): Promise<{
-    custom_items: Array<{
-      id: string;
-      title: string;
-      quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
-      month: number;
-      track: string;
-      type: 'feature' | 'upgrade' | 'migration';
-      priority: 'P0' | 'P1' | 'P2' | 'Research';
-      status: 'planned' | 'in_progress' | 'shipped' | 'under_review' | 'deferred';
-      summary: string;
-      deliverables: string[];
-      is_custom?: boolean;
-    }>;
-    overrides: Record<string, Record<string, unknown>>;
-    votes: Record<string, { count: number; voted: boolean }>;
-    comments_by_item: Record<
-      string,
-      Array<{
-        comment_id: string;
-        item_id: string;
-        author_username: string;
-        author_display_name: string;
-        author_role: string;
-        author_avatar?: string;
-        tag: 'note' | 'idea' | 'priority' | 'question' | 'blocker';
-        body: string;
-        created_at: string;
-      }>
-    >;
-    total_comments: number;
-  }> {
-    return request('/api/roadmap/state');
-  },
-
-  async toggleRoadmapVote(itemId: string): Promise<{ item_id: string; voted: boolean; count: number }> {
-    return request(`/api/roadmap/items/${encodeURIComponent(itemId)}/vote`, {
-      method: 'POST',
-    });
-  },
-
-  async addRoadmapComment(
-    itemId: string,
-    payload: { body: string; tag?: 'note' | 'idea' | 'priority' | 'question' | 'blocker' }
-  ): Promise<{
-    comment: {
-      comment_id: string;
-      item_id: string;
-      author_username: string;
-      author_display_name: string;
-      author_role: string;
-      author_avatar?: string;
-      tag: 'note' | 'idea' | 'priority' | 'question' | 'blocker';
-      body: string;
-      created_at: string;
-    };
-  }> {
-    return request(`/api/roadmap/items/${encodeURIComponent(itemId)}/comments`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  async deleteRoadmapComment(commentId: string): Promise<void> {
-    await request(`/api/roadmap/comments/${encodeURIComponent(commentId)}`, {
-      method: 'DELETE',
-    });
-  },
-
-  async updateRoadmapItem(
-    itemId: string,
-    patch: { status?: string; priority?: string; admin_note?: string }
-  ): Promise<{ item_id: string }> {
-    return request(`/api/roadmap/items/${encodeURIComponent(itemId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(patch),
     });
   },
 };

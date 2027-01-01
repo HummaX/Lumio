@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build && node copy-dist.js",
     "typecheck": "tsc --noEmit",
+    "test:unit": "node --import ./tests/ts-resolve-hook.mjs --test tests/unit/*.test.ts",
     "preview": "vite preview",
     "generate:api-types": "npx openapi-typescript http://127.0.0.1:8000/openapi.json -o src/types/openapi.generated.ts",
     "test:e2e": "npx playwright test"

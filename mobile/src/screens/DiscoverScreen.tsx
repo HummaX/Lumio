@@ -415,7 +415,6 @@ export const DiscoverScreen: React.FC<DiscoverScreenProps> = React.memo(({
           data={filteredItems}
           keyExtractor={(item) => `${item.type}-${item.id}`}
           numColumns={2}
-          removeClippedSubviews
           initialNumToRender={8}
           maxToRenderPerBatch={8}
           windowSize={5}

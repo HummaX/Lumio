@@ -206,15 +206,18 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
     onClearFocusItem?.();
   }, [focusItemId, onClearFocusItem]);
 
-  // Close inspector drawer with Escape
+  // Close add modal first, then inspector drawer with Escape
   useEffect(() => {
-    if (!selectedId) return;
+    if (!addOpen && !selectedId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectedId(null);
+      if (e.key === 'Escape') {
+        if (addOpen) setAddOpen(false);
+        else if (selectedId) setSelectedId(null);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedId]);
+  }, [addOpen, selectedId]);
 
   const mergedItems = useMemo<RoadmapItem[]>(() => {
     const overriddenSeed = SEEDED_ROADMAP_ITEMS.map((item) => {

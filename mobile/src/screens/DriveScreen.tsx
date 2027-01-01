@@ -875,7 +875,6 @@ export const DriveScreen: React.FC<DriveScreenProps> = ({
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={7}
-          removeClippedSubviews
           onEndReachedThreshold={0.4}
           onEndReached={() => {
             if (nextPageToken && !loadingMore && !loadingItems) {

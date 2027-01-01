@@ -31,7 +31,8 @@ export function parseVttTimestamp(raw: string): number {
 export function resolveSpriteCueUrl(rawUrl: string, baseHref?: string): string {
   if (!baseHref) return rawUrl;
   try {
-    const base = new URL(baseHref, window.location.origin);
+    const origin = typeof window !== 'undefined' && window.location?.origin ? window.location.origin : 'http://localhost';
+    const base = new URL(baseHref, origin);
     const resolved = new URL(rawUrl, base);
     if (base.search && !resolved.search) {
       resolved.search = base.search;
